@@ -15,22 +15,24 @@ Line numbers are from the review date and will move as you edit.
 
 ## Second review: 30 December 2026, evening
 
-**Result:** Phase 1 is fixed. Phase 2 is mostly fixed, but the new owner rules can be bypassed. Do the items in this section **before** Phase 3. Everything in Phases 3 to 5 is still open except where the table says otherwise.
+**Result (updated after fixes):** Phase 1 and Phase 2 are fixed, including second-review items N1–N9 and owner decision Q9; 5.1 date-dependent tests are fixed. **N7 is resolved:** the demo database was archived under `server/data/backups/` (gitignored) and a fresh empty production database was bootstrapped with a single owner account via `npm run create-admin` — no demo accounts or demo passwords remain. Phases 3 and 4, and Phase 5 items 5.2–5.4, are still open. Owner decisions Q3–Q8 remain unanswered.
 
-**Checks run:** `npm test` 231 of 231 passed, browser tests 19 of 19 passed, the client builds, `npm audit` found 0 vulnerabilities.
+**Checks run (latest):** `npm test` 295 of 295 passed (also verified under simulated dates including 1 Jan 2027, 12 Jan 2027, 18 Jan 2027, weekend 16 Jan 2027, 1 Mar 2027 and 16 Feb 2028), browser tests 27 of 27 across 5 files, the client builds, `npm audit` found 0 vulnerabilities.
 
 | Items | Status |
 |---|---|
-| 1.1 to 1.6 | Fixed. Existing databases still need N7 |
-| 2.1 Own leave and pay | Partly fixed: see N1, N2, N3 |
-| 2.2 Admin email | Fixed for HR; a non-owner admin can still change an owner's login (N1) |
-| 2.3 Resigned access | Partly fixed: see N4, N5, N6 |
+| 1.1 to 1.6 | Fixed |
+| 2.1 Own leave and pay | Fixed (N1, N2, N3; Q9 sole-owner exception implemented) |
+| 2.2 Admin email | Fixed (including N1 owner email protection) |
+| 2.3 Resigned access | Fixed (N4, N5 check-in + leave, N6; serving-notice payroll generation remains in Phase 3.3) |
 | 2.4, 2.5 | Fixed |
-| 2.6 | Fixed; see N9 for a side effect of the login limit |
+| 2.6 | Fixed (including N9 login-limit side effect) |
+| N7 Existing demo passwords | Fixed — fresh production DB, demo DB archived |
+| N8 Mark paid + Q9 | Fixed — skip-and-report implemented; Q9 answered and implemented |
 | 3.1 to 3.6 | Open |
 | 4.1 to 4.8 | Open. 4.1, 4.3, 4.4, 4.5 and 4.7 were reproduced again |
-| 5.1 Date-dependent tests | Open. Failed on 5 of 6 simulated dates, including 1 January 2027 |
-| 5.2 Browser tests | Partly done: paging, login page and delete dialog only; not in CI |
+| 5.1 Date-dependent tests | Fixed — all test dates derive from the current clock; suite passes on the simulated dates above |
+| 5.2 Browser tests | Partly done: paging, login page, delete dialog, alumni payroll (N6) and Profile documents (N9); not in CI |
 | 5.3 Seed safety | Open: `npm run seed` still wipes without asking |
 | 5.4 Git, engines, audit | Git and audit done; `engines` still missing |
 
@@ -40,6 +42,7 @@ Line numbers are from the review date and will move as you edit.
 - **Where:** `PATCH /:id` and `DELETE /:id` in `server/routes/users.mjs`; from code, `DELETE /:id` in `server/routes/employees.mjs` also deletes a linked owner login.
 - **Fix:** only an owner may change or delete an owner's account (password, email, role, active, employee link). Always keep at least one active owner. Apply the same rule to the employee delete and to email changes through `PUT /employees/:id`.
 - **Done when:** each of those requests from a non-owner admin returns 403, and removing the last active owner is refused.
+- **Status:** Fixed (`server/routes/users.mjs`, `server/routes/employees.mjs`); covered by API checks.
 
 ### N2. The pay rules can be bypassed by changing account links or roles (critical)
 
@@ -47,24 +50,28 @@ Line numbers are from the review date and will move as you edit.
 - **Where:** `employee_id` and `role` in `PATCH /:id`, `server/routes/users.mjs`
 - **Fix:** nobody may change their own employee link. Only an owner may change the role or employee link of an HR or admin account, or grant those roles.
 - **Done when:** both sequences are refused at the first step.
+- **Status:** Fixed — own employee-link change (400), HR/admin role/link changes and grants (users + employee login creation) are owner-only (403).
 
 ### N3. HR can lock out the owner through the employee record (critical)
 
 - **Evidence:** Reproduced when the owner is linked to an employee. HR set the record to Resigned with a past exit date; the owner's session and login were both refused.
 - **Where:** `PUT /:id` in `server/routes/employees.mjs`
 - **Fix:** only an owner may change `status` or `exit_date` for an HR or admin employee. Nobody may resign the last active owner.
+- **Status:** Fixed — owner-only status/exit changes for HR/admin-linked employees and last-active-owner resignation guard (400); covered by API checks.
 
 ### N4. Resigned staff with no exit date keep access forever
 
 - **Evidence:** Reproduced by simulating a date one year later: login still worked, with a new end date a month ahead.
 - **Where:** `getEmploymentAccess` in `server/access.mjs`. With no exit date it counts one month from today, every day.
 - **Fix:** require an exit date when setting Resigned, including CSV import. For existing rows without one, use a fixed stored date, not today.
+- **Status:** Fixed — required in create/update/import (exit date/reason persisted on import); startup backfill plus fixed stored-date fallback in `server/access.mjs`; covered by API checks.
 
 ### N5. Staff serving notice cannot check in or be paid
 
 - **Evidence:** Reproduced. With status Resigned and exit date 31 January 2027, access is full, but check-in returns 400 and no January payslip is generated.
 - **Where:** `server/routes/attendance.mjs` (check-in), `server/routes/leaves.mjs` (apply), `server/routes/payroll.mjs` (generate; see 3.3)
 - **Fix:** use one shared rule everywhere: a person is employed up to and including their exit date.
+- **Status:** Check-in and leave applying fixed with shared `isEmployedOn` (`server/util.mjs`). Payroll generation for serving-notice staff is intentionally deferred to Phase 3 item 3.3 per owner instruction.
 
 ### N6. Former HR and admins cannot see their payslips
 
@@ -72,17 +79,20 @@ Line numbers are from the review date and will move as you edit.
 - **Where:** `client/src/pages/Payroll.jsx:24`, `buildNav` in `client/src/components/Layout.jsx`
 - **Problem:** the page picks the payroll register by role, so former HR staff get an error instead of their payslips. The menu also shows links they cannot use.
 - **Fix:** when `employmentAccess` is `alumni`, always show `MyPayslips` and the two-item menu.
+- **Status:** Fixed — `Payroll.jsx` renders `MyPayslips` for alumni of any prior role and `Layout.jsx` shows a two-item nav; covered by `tests/ui/alumni-payroll.test.mjs`.
 
 ### N7. The existing database still has demo passwords
 
 - **Evidence:** checked read-only. All 5 accounts in `server/data/officeregister.db` still use a demo password, including the owner. Hiding them on the login page does not change this.
 - **Fix:** for real use, start with a new empty database and `npm run create-admin`. Do not delete the current file without the owner's approval.
+- **Status:** Done — the owner approved option 1. The demo database was backed up and archived to `server/data/backups/officeregister-demo-retired-<timestamp>.db` (gitignored); a fresh empty `server/data/officeregister.db` was created and bootstrapped with one owner account via `npm run create-admin`. Verified: owner login works, only one user exists, no employees/departments/demo accounts, and the old demo login returns 401.
 
 ### N8. Mark paid is blocked for the whole month
 
 - **Evidence:** Reproduced. If one Processed payslip belongs to HR or an admin, HR cannot use Mark paid for anyone. A sole owner linked to an employee cannot process their own payslip or approve their own leave, and nobody else can either.
 - **Fix:** pay the permitted payslips, skip the rest and report how many were skipped.
 - **OWNER DECISION (Q9):** who approves the owner's own leave and pay when there is only one owner.
+- **Status:** Fixed. Mark paid pays permitted processed payslips, skips protected own/HR/admin ones and reports `skipped`; the UI keeps the action available and explains skips. **Q9 answered:** the sole active company owner approves their own leave and pay (own leave review, own payslip edit/delete/process/mark-paid, own salary/statutory flags); with two or more active owners self-approval stays blocked (403). Implemented with `isSoleActiveOwner` and `soleOwner` on `/auth/login` + `/auth/me`; covered by API checks.
 
 ### N9. Smaller issues
 
@@ -91,6 +101,7 @@ Line numbers are from the review date and will move as you edit.
 - **Stale message** (from code): after a forced password change, My documents keeps showing the earlier 403 message until the page is reloaded.
 - **Browser tests pass silently when `agent-browser` is missing.** Make them fail in CI instead.
 - **Phase 2 work is not committed.** Commit it before starting the next fixes.
+- **Status:** All fixed — My documents uses `uploaded_at`; Profile re-fetches when the forced-password-change gate clears (stale 403 gone); per-IP ceiling raised 30 → 100 for shared office addresses (`TRUST_PROXY` documented); `requireAgentBrowser` makes UI tests fail in CI when `agent-browser` is missing (local skip preserved); Phase 2 plus second-review work is committed (`7edaae3`, `a4da965`, `d5421bc`). Covered by API checks and `tests/ui/profile-documents.test.mjs`.
 
 ## Instructions for the AI coder
 

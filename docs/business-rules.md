@@ -34,7 +34,7 @@ Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, constants i
 - **pending** = sum of `days` for requests with `status = 'Pending'` and `substr(start_date, 1, 4) = year`.
 - **remaining** = `entitlement - used` (clamped at 0); `null` for uncapped types.
 - **available** = `entitlement - used - pending` (clamped at 0); `null` for uncapped types.
-- Balance "year" is the year of the request's `start_date`. A request starting 2027-01-04 counts against 2027.
+- **Q8:** leave across New Year is split. Each year is charged for the working days that fall in it (`leaveDaysByYear` in `server/leave-utils.mjs`); the parts always add up to the stored `days`. A request starting 2027-01-04 counts against 2027.
 
 ### Applying (`POST /api/leaves`)
 
@@ -45,7 +45,7 @@ Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, constants i
 - **Overlap** (409): any request for the same employee with `status IN ('Pending','Approved')` where `start_date <= new_end AND end_date >= new_start`. Rejected/Cancelled requests do not block.
 - **Date window** (400, enforced before any day counting): both dates must be within `LEAVE_YEAR_WINDOW` (2 years) of the server's current year — implausible years such as 2099 are rejected.
 - **Range limit** (400, enforced before any day counting): the inclusive calendar-day span must be ≤ `MAX_LEAVE_RANGE_DAYS` (366). Both the window and the range checks use O(1) arithmetic (`calendarDaysInclusive`), so very long ranges such as 2030-01-01 → 9999-12-31 are rejected immediately instead of iterating day by day and blocking the single-threaded server. Constants live in `server/util.mjs`.
-- **Balance** (400): for capped types, `available` in the request year must be ≥ `days` (so pending requests already reserve balance).
+- **Balance** (400): for capped types, `available` must cover the request's days in each year it touches (so pending requests already reserve balance).
 - Created with `status = 'Pending'`, `half_day` flag, `days`, `created_at` now. Audit "applied leave", notify all active managers.
 
 ### Review (`PATCH /api/leaves/:id/review`, admin/HR)
@@ -61,7 +61,9 @@ Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, constants i
 
 ### Cancel (`PATCH /api/leaves/:id/cancel`)
 
-- Only the owning employee (matching `req.user.employeeId`) or a manager may cancel; managers may cancel any pending request (including on-behalf ones). Non-owner employee → 403; non-Pending → 409. Audit "cancelled leave".
+- **Pending:** the employee it belongs to, or a manager, may cancel. Someone else's request → 403. Audit "cancelled leave".
+- **Approved (Q7):** only HR or an administrator, and only before the start date (409 otherwise; employees also get 409). Leave of HR/administrators needs a company owner, and nobody cancels their own approved leave except a sole owner (403). The balance is restored, attendance rows created by the approval are removed (rows HR corrected later stay), and the employee is notified. Audit "cancelled approved leave".
+- If the leave was Unpaid and its month's payslip is already paid or locked, the response has a `warning` naming the month; pay the deduction back as arrears.
 
 ## Attendance rules
 
@@ -84,16 +86,27 @@ Implemented in `server/routes/attendance.mjs` and `server/util.mjs`.
 
 Implemented in `server/routes/payroll.mjs`.
 
+### Days paid (Q3, Q4)
+
+Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
+
+- Everyone employed on at least one day of the month gets a payslip, including people who leave during it (their final payslip).
+- Basic = monthly salary × (days employed − unpaid days) ÷ calendar days in the month, rounded to the rupee. Joining and exit dates both count. A full month pays the exact salary.
+- Unpaid days, on working days only: approved Unpaid leave (half day = 0.5) and days marked Absent. A later attendance correction wins over the leave. A Half Day mark without unpaid leave is not deducted.
+- Unmarked past working days are **not** deducted. `GET /payroll/preview` lists them and the Generate dialog shows them.
+- Draft and Processed payslips are flagged `stale` when salary, dates, leave or attendance change later. `POST /payroll/:id/recalculate` updates them: allowances, PF, ESI and professional tax return to defaults; bonus, arrears, TDS, other deductions and notes stay. Paid payslips never change and are not flagged.
+- Allowances, PF and professional tax use the reduced basic. The ESI limit is checked against the full monthly gross. Rates and these bases still need the accountant (Q5).
+
 ### Generation (`POST /payroll/generate`)
 
 - Valid `YYYY-MM`; blocked (409) when `payroll_locks.locked = 1` for the month.
-- Scope: employees with `status != 'Resigned'` and `joining_date <= last day of month`.
+- Scope: everyone employed on at least one day of the month.
 - For each, if no row exists (unique `(employee_id, month)` with `INSERT OR IGNORE`):
-  - `basic_salary = monthly_salary`
+  - `basic_salary` = the reduced basic from Days paid above
   - `allowances = round(basic × 0.10)`
   - `bonus = 0`, `arrears = 0`, `tds = 0`, `other_deductions = 0`
   - `pf` = if `pf_enabled`: `min(round(min(basic, 15000) × 0.12), 1800)` else 0
-  - `esi` = if `esi_enabled` and `gross <= 21000`: `round(gross × 0.0075)` else 0, where `gross = basic + allowances + bonus`
+  - `esi` = if `esi_enabled` and full-month gross `<= 21000`: `round(gross × 0.0075)` else 0, where `gross = basic + allowances + bonus`
   - `professional_tax` = if `pt_enabled` and `gross >= 15000`: `200` else 0
   - `deductions = pf + esi + professional_tax`
   - `net_pay = basic + allowances + bonus + arrears − deductions`
@@ -128,7 +141,7 @@ Implemented in `server/routes/payroll.mjs`.
 
 ### Employee view
 
-- `GET /payroll/mine` returns the employee's own rows in any status (Draft, Processed, Paid) newest month first. The payslip modal shows the full earnings/deduction breakdown.
+- `GET /payroll/mine` returns the employee's own Processed and Paid rows, newest month first; Drafts are hidden (Q6), also on their dashboard. The payslip modal shows the full earnings/deduction breakdown.
 
 ## Onboarding rules
 
@@ -162,7 +175,7 @@ Implemented in `server/routes/employees.mjs`.
 - **Email:** lowercased, unique across employees; when a linked portal user exists and the employee's email changes, the login email is updated in the same transaction (must remain unique among users). Creating an employee with a login also requires the email to be unused on `users`.
 - **Reporting manager:** optional; must be an existing employee; on update cannot be the employee themselves.
 - **Dates:** `dob`, `joining_date`, `probation_end_date`, `confirmation_date`, `exit_date` (when provided) must be valid calendar dates.
-- **Status / exit:** exit fields are stored as sent; the client clears exit date/reason unless status is Resigned. **An exit date can only be set when status is Resigned, and cannot be before the joining date** (400). Leave cannot end after the exit date. **An exit date is required whenever status is Resigned** (create, update and CSV import — 400 `"An exit date is required when marking an employee as Resigned."`). Resigned employees stay in the attendance register, leave list, reports and dashboard until their exit date, but are excluded from the onboarding workspace and payroll generation (the serving-notice payroll rule is Phase 3 item 3.3); they can still be listed and edited. **Only a company owner may change `status` or `exit_date` for an employee linked to an HR or administrator login (403 for HR and non-owner admins), and nobody may resign the last active company owner through the employee record (400 `"At least one active company owner is required."`).** Portal access for a resigned employee follows the exit-date rule under Authentication below. Changing the employee email syncs the linked login email **only when the employee's own email changes**; changing an administrator's login email through the employee record is admin-only (403 for HR), and changing a company owner's login email is owner-only (403). Salary and statutory flags cannot be changed by the employee themselves (403), and changes for HR/administrator records require a company owner (403).
+- **Status / exit:** exit fields are stored as sent; the client clears exit date/reason unless status is Resigned. **An exit date can only be set when status is Resigned, and cannot be before the joining date** (400). Leave cannot end after the exit date. **An exit date is required whenever status is Resigned** (create, update and CSV import — 400 `"An exit date is required when marking an employee as Resigned."`). Resigned employees stay in the attendance register, leave list, reports and dashboard until their exit date, get a final part-month payslip, but are excluded from the onboarding workspace; they can still be listed and edited. **Only a company owner may change `status` or `exit_date` for an employee linked to an HR or administrator login (403 for HR and non-owner admins), and nobody may resign the last active company owner through the employee record (400 `"At least one active company owner is required."`).** Portal access for a resigned employee follows the exit-date rule under Authentication below. Changing the employee email syncs the linked login email **only when the employee's own email changes**; changing an administrator's login email through the employee record is admin-only (403 for HR), and changing a company owner's login email is owner-only (403). Salary and statutory flags cannot be changed by the employee themselves (403), and changes for HR/administrator records require a company owner (403).
 - **Portal login (create):** `create_login` requires password ≥ 10 chars; role employee/hr/admin; only a company owner may grant the `hr` or `admin` portal role (all callers, including non-owner admins, get 403); creates `users` row with `must_change_password = 1` and `active = 1`.
 - **Portal login (update):** login role/active/password are not editable from the employee form; administrators manage them in Portal users.
 - **Photo:** manager or the employee themselves; data URL PNG/JPEG/WebP; ≤ 1.5 MB string; `null` removes.
@@ -174,12 +187,12 @@ Implemented in `server/routes/employees.mjs`.
 Implemented in `server/routes/users.mjs` (admin only).
 
 - **Create:** name required; valid email (lowercased, unique among users); password ≥ 10; role ∈ admin/hr/employee; optional `employee_id` must exist and not already be linked to another user. New users start `active = 1`, `must_change_password = 1`, `is_owner = 0`. **N2:** only a company owner may grant the `hr` or `admin` role or create an owner (`is_owner: true`, admin role only) — 403 otherwise.
-- **Update:** any subset of name/email/role/active/password/employee_id/is_owner. Setting a non-empty password (≥ 10) hashes it, sets `must_change_password = 1`, and increments `token_version` (all existing sessions are rejected 401). Email unique; employee link unique excluding self. **Self-protection:** an admin cannot set their own `active = 0`, change their own role away from `admin`, or remove their own owner status; cannot delete themselves. **N1:** only a company owner may change any field of a company owner's account (password, email, role, active, employee link) — 403 otherwise; at least one active company owner must always remain (400 otherwise). **N2:** nobody may change their own employee link (400); only a company owner may change the role or employee link of an HR/administrator account, or grant the `hr`/`admin` role (403 otherwise). Only a company owner can change `is_owner` (403), only admin-role accounts can be owners (400); removing the admin role also clears owner status.
-- **Delete:** only a company owner may delete a company owner's account (403 otherwise); at least one active company owner must always remain (400). Deleting another user is allowed; the employee record stays and is just unlinked (`employee_id` on the user row is gone; other data untouched).
+- **Update:** any subset of name/email/role/active/password/employee_id/is_owner. Setting a non-empty password (≥ 10) hashes it, sets `must_change_password = 1`, and increments `token_version` (all existing sessions are rejected 401). Email unique; employee link unique excluding self. **Self-protection:** an admin cannot set their own `active = 0`, change their own role away from `admin`; cannot delete themselves. **Q10:** a working owner (active, first password changed, employment not ended) can only be deactivated, demoted, deleted, exited, or have their email or password changed by themselves (403 for other owners). An owner can give up their own status while another working owner exists. Accounts nobody has signed in to can still be removed. **N1:** only a company owner may change any field of a company owner's account (password, email, role, active, employee link) — 403 otherwise; at least one active company owner must always remain (400 otherwise). **N2:** nobody may change their own employee link (400); only a company owner may change the role or employee link of an HR/administrator account, or grant the `hr`/`admin` role (403 otherwise). Only a company owner can change `is_owner` (403), only admin-role accounts can be owners (400); removing the admin role also clears owner status.
+- **Delete:** only a company owner may delete an owner's account, and never a working co-owner's (Q10, 403); at least one active company owner must always remain (400). Deleting another user is allowed; the employee record stays and is just unlinked (`employee_id` on the user row is gone; other data untouched).
 - **Password change:** `POST /auth/change-password` verifies the current password, sets a new hash (≥ 10), clears `must_change_password`, increments `token_version` (every older token is rejected 401), and returns a fresh `token` for the current session. Audited as "changed password".
 - **Session invalidation:** JWT payloads carry `tv` (the user's `token_version`); `authRequired` rejects tokens whose version no longer matches the user row. Password change and admin password reset bump the version.
 - **Forced password change:** while `must_change_password = 1`, `authRequired` returns 403 for every API endpoint except `GET /auth/me` and `POST /auth/change-password` (the notification bell ignores the 403 quietly).
-- **Company owner & approvals (owner decision Q1 + Q9):** a company owner is an `admin` portal user with `is_owner = 1` (`create-admin` creates an owner; the seeded admin is an owner; owners can designate other admins as owners in Portal users). Nobody may review their own leave, edit or delete their own payslip, or change their own salary/PF/ESI/PT flags (403) — **except a sole active company owner (Q9): when exactly one `is_owner = 1 AND active = 1` account exists, that owner may approve their own leave, edit/delete/process/mark-paid their own payslip, and change their own salary/statutory flags. With two or more active owners, self-approval remains blocked.** Leave requests belonging to HR or administrator employees may only be reviewed by a company owner. Payslip edits/deletes and salary/statutory changes for HR or administrator employees require a company owner (403). **Mark paid skips payslips the caller is not allowed to pay** (own payslip unless sole active owner, and HR/administrator payslips without owner) and reports `skipped`; the permitted rows are still paid. **Owner protection (N1/N2/N3):** only an owner may change/delete an owner account, grant `hr`/`admin` roles or change an HR/admin role or employee link; nobody may change their own employee link; only an owner may change status/exit date for HR/admin employees; the last active owner cannot be deactivated, demoted, deleted, unlinked or resigned. The UI hides/disables blocked actions with explanatory text; the session user exposes `soleOwner` (`/auth/login`, `/auth/me`) so the Leave, Payroll and Employee form unlock their own actions only for a sole active owner.
+- **Company owner & approvals (owner decision Q1 + Q9):** a company owner is an `admin` portal user with `is_owner = 1` (`create-admin` creates an owner; the seeded admin is an owner; owners can designate other admins as owners in Portal users). Nobody may review their own leave, edit or delete their own payslip, or change their own salary/PF/ESI/PT flags (403) — **except a sole active company owner (Q9): when no other working owner exists (active, first password changed, employment not ended), that owner may approve their own leave, edit/delete/process/mark-paid their own payslip, and change their own salary/statutory flags. With two or more active owners, self-approval remains blocked.** Leave requests belonging to HR or administrator employees may only be reviewed by a company owner. Payslip edits/deletes and salary/statutory changes for HR or administrator employees require a company owner (403). **Mark paid skips payslips the caller is not allowed to pay** (own payslip unless sole active owner, and HR/administrator payslips without owner) and reports `skipped`; the permitted rows are still paid. **Owner protection (N1/N2/N3):** only an owner may change/delete an owner account, grant `hr`/`admin` roles or change an HR/admin role or employee link; nobody may change their own employee link; only an owner may change status/exit date for HR/admin employees; the last active owner cannot be deactivated, demoted, deleted, unlinked or resigned. The UI hides/disables blocked actions with explanatory text; the session user exposes `soleOwner` (`/auth/login`, `/auth/me`) so the Leave, Payroll and Employee form unlock their own actions only for a sole active owner.
 - **Resigned employee access (owner decision Q2 + N4):** a portal user linked to a Resigned employee keeps full access through their `exit_date` (inclusive). After the exit date they get a **one-month read-only window** (exit date + 1 calendar month, day clamped) limited to `GET /auth/me`, password change, `GET /payroll/mine`, own employee record (`GET /employees/:id`) and own documents list/download. Every other endpoint returns 403 with an explanatory message. After the window ends, existing tokens return 401 and fresh logins are refused 403. **N4:** an exit date is required when setting Resigned (API and CSV import). Legacy rows without one are backfilled on startup from a fixed stored date (`updated_at`, then `joining_date`, then the migration day) and `getEmploymentAccess` falls back to the same stored date — never today — so the window cannot renew forever. The client redirects alumni (any prior role, including former HR/admins — N6) to Payslips/Profile with a two-item menu, shows a banner, hides the bell/photo editing, and lists own documents on Profile.
 - **Login rate limit:** 10 failed attempts per `ip|email` and **100** failed attempts per IP across all accounts in 15 minutes → 429 (in-memory; email+IP key cleared on success/restart). The per-IP ceiling was raised from 30 (N9) so a shared office NAT address is not locked out by colleague mistakes; behind a reverse proxy `TRUST_PROXY` must be configured (hop count, `true`, or IP/CIDR list) so the limit keys on the real client address; otherwise `X-Forwarded-For` is ignored.
 - **Smaller hardening:** new passwords are ≥ 10 characters everywhere (change, admin reset, user creation, employee portal login, `create-admin`); general JSON bodies are capped at 100 KB with 10 MB allowed only on authenticated import/upload/photo routes; responses carry a Content-Security-Policy (`default-src 'self'`, `img-src 'self' data: blob:`, `frame-ancestors 'none'`, `object-src 'none'`, inline styles allowed); CSV export prefixes text cells starting with `=`, `+`, `-`, `@` (or tab/CR) with `'` while keeping numeric values (including negatives) numeric.
@@ -207,9 +220,9 @@ Users only ever see their own notifications (`GET /notifications`, mark read), n
 | Entity type | Actions | Where |
 |---|---|---|
 | Employee | `created employee`, `updated employee`, `deleted employee`, `updated photo`, `removed photo`, `imported employees` | employees.mjs |
-| Leave | `applied leave`, `approved leave`, `rejected leave`, `cancelled leave` | leaves.mjs |
+| Leave | `applied leave`, `approved leave`, `rejected leave`, `cancelled leave`, `cancelled approved leave` | leaves.mjs |
 | Attendance | `checked in`, `checked out`, `marked attendance`, `cleared attendance` | attendance.mjs |
-| Payroll | `generated payroll`, `updated payslip`, `deleted draft payslip`, `locked payroll`, `unlocked payroll`, `marked payslips paid` | payroll.mjs |
+| Payroll | `generated payroll`, `updated payslip`, `recalculated payslip`, `deleted draft payslip`, `locked payroll`, `unlocked payroll`, `marked payslips paid` | payroll.mjs |
 | Onboarding | `completed onboarding task`, `reopened onboarding task`, `updated onboarding` | onboarding.mjs |
 | Document | `uploaded document`, `deleted document` | documents.mjs |
 | Holiday | `created holiday`, `updated holiday`, `deleted holiday`, `imported holidays` | holidays.mjs |
@@ -240,7 +253,7 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 | Late threshold | `09:45` | util.mjs |
 | Overtime threshold | `18:30` | util.mjs |
 | PF | 12% of min(basic, 15000), capped at 1800 | payroll.mjs |
-| ESI | 0.75% of gross when enabled and gross ≤ 21000 | payroll.mjs |
+| ESI | 0.75% of gross when enabled and full-month gross ≤ 21000 | payroll.mjs |
 | Professional tax | 200 when enabled and gross ≥ 15000 | payroll.mjs |
 | Payroll gross | basic + allowances + bonus (+ arrears for net) | payroll.mjs |
 | Payroll net | basic + allowances + bonus + arrears − (pf + esi + pt + tds + other) | payroll.mjs |

@@ -4,6 +4,10 @@
 
 **File:** `tests/regressions.test.mjs` · **Run:** part of `npm test` · **Checks:** 31. Uses its own server (:4996) and a scratch database in the system temp folder. Covers third-review items R1, R2, R4 and R5, plus 3.5, 4.1, 4.4, 4.5 and 4.7.
 
+## Owner-decision suite
+
+**File:** `tests/owner-decisions.test.mjs` · **Run:** part of `npm test` · **Checks:** 47. Own server (:4995) and scratch database. Covers Q3, Q4, Q6, Q7, Q8 and Q10.
+
 ## Automated API integration suite
 
 **File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 295 · **Runtime:** a few seconds. All test dates are derived from the current date (5.1), so the suite passes under a simulated clock.
@@ -83,7 +87,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (326 API checks; date-independent via clock-relative test data)
+5. `npm test` (373 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -101,6 +105,7 @@ These drive the built client in a real browser via the `agent-browser` CLI (serv
 | `tests/ui/alumni-payroll.test.mjs` | N6 — former HR (resigned after exit date) sign-in lands on Payslips, sees My Payslips (not the register), two-item alumni menu, no permission error | 4 |
 | `tests/ui/profile-documents.test.mjs` | N9 — My documents shows the real upload date (`uploaded_at`, not “Uploaded —”); after changing a forced temp password the stale 403 error clears and documents reload without a page reload | 4 |
 | `tests/ui/stale-month.test.mjs` | 4.6 — when a month fails to load, Payroll and Attendance show the error instead of the old month's figures, and payroll actions are unavailable | 5 |
+| `tests/ui/payroll-leave.test.mjs` | Q3/Q4/Q7/Q10 — out-of-date payslips and recalculation, unmarked-day warning, cancelling approved leave, protected owner account | 10 |
 
 Total: **27 UI checks across 5 files**.
 
@@ -175,7 +180,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 
 ## Known limitations of this test setup
 
-- Six browser regression tests (32 checks) cover paging, production login page, delete dialog, alumni payroll view (N6) and Profile documents upload date / stale error clearing (N9) and stale month data (4.6) via `agent-browser`, but they are not yet run in CI — review item 5.2 will add browser tests to CI. Other UI flows remain covered by the manual checklist above.
+- Seven browser regression tests (42 checks) cover paging, production login page, delete dialog, alumni payroll view (N6) and Profile documents upload date / stale error clearing (N9) and stale month data (4.6) via `agent-browser`, but they are not yet run in CI — review item 5.2 will add browser tests to CI. Other UI flows remain covered by the manual checklist above.
 - The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
 - Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 100/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
 - Note the per-IP login limit is exercised at the very end of the API suite (it temporarily blocks the test client's IP for logins).

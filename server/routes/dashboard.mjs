@@ -288,7 +288,7 @@ function employeeDashboard(req, res) {
     .all(employeeId);
 
   const payslips = db
-    .prepare('SELECT * FROM payroll WHERE employee_id = ? ORDER BY month DESC LIMIT 3')
+    .prepare("SELECT * FROM payroll WHERE employee_id = ? AND status != 'Draft' ORDER BY month DESC LIMIT 3")
     .all(employeeId);
 
   const onboardingData = getOnboardingWithTasks(employeeId);

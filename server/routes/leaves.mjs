@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
-import { getLeaveBalances } from '../leave-utils.mjs';
+import { getLeaveBalances, leaveDaysByYear } from '../leave-utils.mjs';
 import {
   countWorkdaysWithHolidays,
   isWorkingDay,
@@ -26,6 +26,26 @@ const router = Router();
 router.use(authRequired);
 
 const LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected', 'Cancelled'];
+
+/** The note written on attendance when leave is approved; cancelling only clears rows that still carry it. */
+const approvalNote = (leave) => `Approved ${leave.leave_type.toLowerCase()} leave${leave.half_day ? ' (half day)' : ''}`;
+
+/**
+ * Nobody decides on their own leave except a sole active company owner (Q9), and HR/administrator
+ * leave needs a company owner (Q1). `action` is 'review' or 'cancel'. Returns an error or null.
+ */
+function leaveDecisionError(user, leave, action) {
+  if (user.employeeId != null && user.employeeId === leave.employee_id && !isSoleActiveOwner(user)) {
+    return `You cannot ${action} your own ${action === 'review' ? 'leave request' : 'approved leave'}.`;
+  }
+  const target = db.prepare('SELECT role FROM users WHERE employee_id = ?').get(leave.employee_id);
+  if (target && ['admin', 'hr'].includes(target.role) && !user.isOwner) {
+    return action === 'review'
+      ? 'Leave requests for HR and administrators can only be reviewed by a company owner.'
+      : 'Approved leave for HR and administrators can only be cancelled by a company owner.';
+  }
+  return null;
+}
 
 router.get('/', (req, res) => {
   let scopeEmployeeId = null;
@@ -57,7 +77,9 @@ router.get('/', (req, res) => {
   }
   sql += ' ORDER BY l.created_at DESC, l.id DESC';
 
-  res.json({ items: db.prepare(sql).all(...params) });
+  const items = db.prepare(sql).all(...params);
+  for (const item of items) item.days_by_year = leaveDaysByYear(item);
+  res.json({ items });
 });
 
 router.get('/balance', (req, res) => {
@@ -168,15 +190,16 @@ router.post('/', (req, res) => {
 
   const entitlement = LEAVE_ENTITLEMENTS[leaveType];
   if (entitlement !== null) {
-    const year = startDate.slice(0, 4);
-    const balances = getLeaveBalances(employeeId, year);
-    const balance = balances.find((b) => b.type === leaveType);
-    if (balance && balance.available < days) {
-      const available = Math.max(0, balance.available);
-      const label = days === 0.5 ? '0.5 day' : `${days} days`;
-      return res.status(400).json({
-        error: `Not enough ${leaveType.toLowerCase()} leave. ${available} day${available === 1 ? '' : 's'} available, ${label} requested.`
-      });
+    // Q8: each year's days count against that year's balance.
+    const split = Object.entries(leaveDaysByYear({ start_date: startDate, end_date: endDate, days }));
+    for (const [year, needed] of split) {
+      const { available } = getLeaveBalances(employeeId, year).find((b) => b.type === leaveType);
+      if (available < needed) {
+        const label = needed === 0.5 ? '0.5 day' : `${needed} days`;
+        return res.status(400).json({
+          error: `Not enough ${leaveType.toLowerCase()} leave${split.length > 1 ? ` in ${year}` : ''}. ${available} day${available === 1 ? '' : 's'} available, ${label} requested.`
+        });
+      }
     }
   }
 
@@ -219,21 +242,8 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
   const leave = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
   if (!leave) return res.status(404).json({ error: 'Leave request not found.' });
 
-  // No self-review for anyone, except a sole active company owner (Q9); HR/admin leave requires
-  // a company owner (owner decision Q1).
-  if (
-    req.user.employeeId != null &&
-    req.user.employeeId === leave.employee_id &&
-    !isSoleActiveOwner(req.user)
-  ) {
-    return res.status(403).json({ error: 'You cannot review your own leave request.' });
-  }
-  const leaveTargetUser = db.prepare('SELECT role FROM users WHERE employee_id = ?').get(leave.employee_id);
-  if (leaveTargetUser && ['admin', 'hr'].includes(leaveTargetUser.role) && !req.user.isOwner) {
-    return res.status(403).json({
-      error: 'Leave requests for HR and administrators can only be reviewed by a company owner.'
-    });
-  }
+  const denied = leaveDecisionError(req.user, leave, 'review');
+  if (denied) return res.status(403).json({ error: denied });
 
   if (leave.status !== 'Pending') {
     return res.status(409).json({ error: 'This request has already been reviewed.' });
@@ -244,12 +254,13 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
   if (status === 'Approved') {
     const entitlement = LEAVE_ENTITLEMENTS[leave.leave_type];
     if (entitlement !== null) {
-      const year = leave.start_date.slice(0, 4);
-      const balance = getLeaveBalances(leave.employee_id, year).find((b) => b.type === leave.leave_type);
-      if (balance && balance.used + leave.days > entitlement) {
-        return res.status(400).json({
-          error: `Approving this request would exceed the employee's ${leave.leave_type.toLowerCase()} leave balance.`
-        });
+      for (const [year, needed] of Object.entries(leaveDaysByYear(leave))) {
+        const balance = getLeaveBalances(leave.employee_id, year).find((b) => b.type === leave.leave_type);
+        if (balance.used + needed > entitlement) {
+          return res.status(400).json({
+            error: `Approving this request would exceed the employee's ${leave.leave_type.toLowerCase()} leave balance for ${year}.`
+          });
+        }
       }
     }
   }
@@ -275,7 +286,7 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
           : []
         : workingDaysInRange(leave.start_date, leave.end_date);
       const attStatus = leave.half_day ? 'Half Day' : 'Leave';
-      const note = `Approved ${leave.leave_type.toLowerCase()} leave${leave.half_day ? ' (half day)' : ''}`;
+      const note = approvalNote(leave);
       for (const dateStr of dates) {
         upsert.run(leave.employee_id, dateStr, attStatus, note);
       }
@@ -326,14 +337,71 @@ router.patch('/:id/cancel', (req, res) => {
   if (req.user.role === 'employee' && req.user.employeeId !== leave.employee_id) {
     return res.status(403).json({ error: 'You can only cancel your own leave requests.' });
   }
-  if (leave.status !== 'Pending') {
-    return res.status(409).json({ error: 'Only pending requests can be cancelled.' });
+  const wasApproved = leave.status === 'Approved';
+  if (!wasApproved && leave.status !== 'Pending') {
+    return res.status(409).json({ error: 'Only pending or approved requests can be cancelled.' });
+  }
+  // Q7: approved leave can be cancelled by HR or an administrator, before it starts.
+  if (wasApproved) {
+    if (req.user.role === 'employee') {
+      return res.status(409).json({ error: 'Approved leave can only be cancelled by HR. Ask HR to cancel it.' });
+    }
+    const denied = leaveDecisionError(req.user, leave, 'cancel');
+    if (denied) return res.status(403).json({ error: denied });
+    if (leave.start_date <= todayStr()) {
+      return res.status(409).json({ error: 'Leave that has already started cannot be cancelled.' });
+    }
   }
 
-  db.prepare("UPDATE leave_requests SET status = 'Cancelled' WHERE id = ?").run(id);
+  db.exec('BEGIN');
+  try {
+    db.prepare("UPDATE leave_requests SET status = 'Cancelled' WHERE id = ?").run(id);
+    if (wasApproved) {
+      db.prepare(
+        `DELETE FROM attendance
+         WHERE employee_id = ? AND date BETWEEN ? AND ? AND status = ? AND notes = ? AND check_in IS NULL`
+      ).run(leave.employee_id, leave.start_date, leave.end_date, leave.half_day ? 'Half Day' : 'Leave', approvalNote(leave));
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const dateLabel =
+    leave.start_date === leave.end_date ? leave.start_date : `${leave.start_date} to ${leave.end_date}`;
+  logAudit(req, wasApproved ? 'cancelled approved leave' : 'cancelled leave', 'Leave', id, `${leave.leave_type} leave · ${dateLabel}`);
+
+  let warning = null;
+  if (wasApproved) {
+    const userId = userForEmployee(leave.employee_id);
+    if (userId && userId !== req.user.id) {
+      notifyUsers([userId], {
+        title: 'Leave cancelled',
+        body: `Your approved ${leave.leave_type.toLowerCase()} leave for ${dateLabel} was cancelled.`,
+        type: 'leave',
+        link: '/leave'
+      });
+    }
+    // A paid or locked payslip keeps its deduction, so someone has to pay it back.
+    if (leave.leave_type === 'Unpaid') {
+      const months = db
+        .prepare(
+          `SELECT p.month FROM payroll p
+           WHERE p.employee_id = ? AND p.month BETWEEN ? AND ? AND p.unpaid_days > 0
+             AND (p.status = 'Paid' OR EXISTS (SELECT 1 FROM payroll_locks l WHERE l.month = p.month AND l.locked = 1))
+           ORDER BY p.month`
+        )
+        .all(leave.employee_id, leave.start_date.slice(0, 7), leave.end_date.slice(0, 7))
+        .map((row) => row.month);
+      if (months.length > 0) {
+        warning = `Pay was already deducted in the paid or locked payslip for ${months.join(' and ')}. Pay it back as arrears.`;
+      }
+    }
+  }
+
   const item = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
-  logAudit(req, 'cancelled leave', 'Leave', id, `${leave.leave_type} leave · ${leave.start_date} to ${leave.end_date}`);
-  res.json({ item });
+  res.json({ item, warning });
 });
 
 export default router;

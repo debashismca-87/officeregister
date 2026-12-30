@@ -136,7 +136,7 @@ Common reasons:
 - Employee deletion is **admin-only**; HR receives 403.
 - **409** — the employee has processed or paid payslips, or payslips in a locked month. Deleting would destroy payroll history, so mark the employee **Resigned** instead (employees with only Draft payslips in an unlocked month, or no payroll history at all, can still be deleted).
 - **400** — the employee is linked to the signed-in admin's own portal account ("You cannot delete your own account through the employee record."). Unlink the account first or use another admin.
-- **403** — the employee is linked to a company owner and you are not a company owner (N1); a user account owned by a company owner can only be changed/deleted by another owner; changing an HR/Admin account's role/employee link or granting HR/Admin roles is owner-only (N2); changing status/exit date for an HR/Admin employee is owner-only (N3); resigning the last active owner is refused (400).
+- **403** — the employee is linked to a company owner and you are not a company owner (N1); a user account owned by a company owner can only be changed by that owner while they are active (Q10); changing an HR/Admin account's role/employee link or granting HR/Admin roles is owner-only (N2); changing status/exit date for an HR/Admin employee is owner-only (N3); resigning the last active owner is refused (400).
 - A department cannot be deleted while any employee (including resigned ones) still references it — reassign those employees first. This is enforced in `server/routes/departments.mjs`.
 
 ## Frontend and browser

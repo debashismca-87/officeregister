@@ -15,7 +15,7 @@ Line numbers are from the review date and will move as you edit.
 
 ## Third review: 30 December 2026, 20:17 (commit eec7efc)
 
-**After the fixes (same evening):** R1, R2, R4, R5, 3.5, 4.1, 4.4, 4.5, 4.6 and 4.7 are fixed, each with a regression test. Q3, Q4, Q6, Q7, Q8 and Q10 are now answered, so only the statutory rates in 3.4 (Q5) wait for the owner. Still open: R3, 3.1 to 3.4, 3.6, 4.2, 4.3, 4.8, and the rest of 5.2 to 5.4. `npm test` runs 326 checks and `npm run test:ui` 32; all pass.
+**After the fixes (same evening):** R1 to R5, 3.1, 3.2, 3.3, 3.5, 3.6 and 4.1 to 4.7 are fixed with tests. Still open: 3.4 (Q5, the accountant), 4.8, and the rest of 5.2 to 5.4. `npm test` runs 373 checks and `npm run test:ui` 42; all pass.
 
 **Result at review:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
 
@@ -42,7 +42,7 @@ Line numbers are from the review date and will move as you edit.
 - **Evidence:** Reproduced. Owner 1 deactivated owner 2, gave themselves a 500,000 bonus, marked it Paid and reactivated owner 2.
 - **OWNER DECISION (Q10):** whether owners fully trust each other. If yes, leave the rule as it is; the audit log records each step.
 - **Fix if not:** an owner cannot deactivate, demote or delete another owner alone; for example, require the other owner to step down themselves.
-- **Status:** Open. Q10 is answered; see the decisions table. Resetting another owner's password or changing their login email must be refused too, or it would get round the rule.
+- **Status:** Fixed (Q10). An owner who is active, has set their own password and still works here can only be changed by themselves. Remaining limit: an owner can still create an extra owner account and sign in with it; that is recorded in the audit log.
 
 ### R4. Exit dates are not checked consistently
 
@@ -69,13 +69,13 @@ Line numbers are from the review date and will move as you edit.
 | 1.1 to 1.6 | Fixed |
 | 2.1 Own leave and pay | Fixed (N1, N2, N3; Q9 sole-owner exception implemented) |
 | 2.2 Admin email | Fixed (including N1 owner email protection) |
-| 2.3 Resigned access | Fixed (N4, N5 check-in + leave, N6; serving-notice payroll generation remains in Phase 3.3) |
+| 2.3 Resigned access | Fixed (N4, N5 check-in + leave, N6) |
 | 2.4, 2.5 | Fixed |
 | 2.6 | Fixed (including N9 login-limit side effect) |
 | N7 Existing demo passwords | Fixed — fresh production DB, demo DB archived |
 | N8 Mark paid + Q9 | Fixed — skip-and-report implemented; Q9 answered and implemented |
-| 3.1 to 3.6 | Open, except 3.5 (fixed) |
-| 4.1 to 4.8 | 4.1, 4.4, 4.5, 4.6 and 4.7 fixed; 4.2, 4.3 and 4.8 open |
+| 3.1 to 3.6 | Fixed, except 3.4 (waiting for Q5) |
+| 4.1 to 4.8 | 4.1 to 4.7 fixed; 4.8 open |
 | 5.1 Date-dependent tests | Fixed — all test dates derive from the current clock; suite passes on the simulated dates above |
 | 5.2 Browser tests | Partly done: paging, login page, delete dialog, alumni payroll (N6) and Profile documents (N9); not in CI |
 | 5.3 Data loss | Seed safety fixed (R5); scheduled off-machine backups and a restore test still open |
@@ -116,7 +116,7 @@ Line numbers are from the review date and will move as you edit.
 - **Evidence:** Reproduced. With status Resigned and exit date 31 January 2027, access is full, but check-in returns 400 and no January payslip is generated.
 - **Where:** `server/routes/attendance.mjs` (check-in), `server/routes/leaves.mjs` (apply), `server/routes/payroll.mjs` (generate; see 3.3)
 - **Fix:** use one shared rule everywhere: a person is employed up to and including their exit date.
-- **Status:** Check-in and leave applying fixed with shared `isEmployedOn` (`server/util.mjs`). Payroll generation for serving-notice staff is intentionally deferred to Phase 3 item 3.3 per owner instruction.
+- **Status:** Check-in and leave applying fixed with shared `isEmployedOn` (`server/util.mjs`). Payroll for them is fixed in 3.3.
 
 ### N6. Former HR and admins cannot see their payslips
 
@@ -260,12 +260,14 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Evidence:** Reproduced. Someone who joined on the 28th with a 31,000 salary received the full month.
 - **Where:** `server/routes/payroll.mjs:116`
 - **OWNER DECISION (Q3):** calendar days, working days or a fixed 30 days, and how to round.
+- **Status:** Fixed (Q3), by calendar days.
 
 ### 3.2 Unpaid leave and absence do not reduce pay
 
 - **Evidence:** Reproduced for 2 approved Unpaid days: net pay was still 32,100. From code for Absent days, which payroll generation never reads.
 - **OWNER DECISION (Q4):** whether Absent, unpaid half days and unmarked days are deducted.
 - **Fix:** show unpaid days and the deduction as their own payslip fields, so staff can see how pay was calculated.
+- **Status:** Fixed (Q4). Unmarked days are paid and reported to HR first.
 
 ### 3.3 Resigned employees get no final payslip
 
@@ -273,6 +275,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Where:** `server/routes/payroll.mjs:125`
 - **Fix:** include employees whose `exit_date` falls in or after the payroll month, prorated by 3.1. Require an exit date when marking someone Resigned.
 - **Also check:** the "active employees" and "missing payslips" counts on the Payroll page must use the same rule.
+- **Status:** Fixed. Anyone employed for part of the month gets a payslip up to their exit date.
 
 ### 3.4 Statutory amounts need checking
 
@@ -283,6 +286,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
   - ESI is rounded to the nearest rupee, and eligibility is judged on gross including bonus. Confirm both.
   - Editing allowances or bonus does not recalculate ESI or professional tax. Confirm whether it should.
 - **Fix:** keep rates and slabs in one configuration with effective dates, so past months are not recalculated with new rates.
+- **Status:** Open. Waiting for Q5; rates and limits are unchanged. Also confirm which amount PF, ESI and professional tax use for a reduced month.
 
 ### 3.5 CSV import silently turns PF and professional tax off
 
@@ -296,6 +300,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 
 - **Evidence:** Reproduced. The docs describe this as intended.
 - **OWNER DECISION (Q6):** whether to hide drafts until they are Processed. If so, change both `/payroll/mine` and the employee dashboard.
+- **Status:** Fixed (Q6).
 
 ## Phase 4: leave, attendance and other bugs
 
@@ -313,6 +318,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Where:** `server/routes/leaves.mjs:285`
 - **OWNER DECISION (Q7):** who may cancel approved leave, and up to when.
 - **Fix:** in one transaction, cancel the request, restore the balance and remove only attendance rows created by that approval. Audit it and notify the employee. Do not delete rows edited since then; linking attendance rows to the leave request makes this safe. Consider months whose payroll is already Paid.
+- **Status:** Fixed (Q7).
 
 ### 4.3 Year-end leave is charged entirely to the starting year
 
@@ -320,6 +326,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Where:** `server/leave-utils.mjs`, `server/routes/leaves.mjs:142` and `:200`
 - **OWNER DECISION (Q8):** split by calendar year (suggested) or keep the rule.
 - **Fix if split:** check both years' balances when applying and approving, and use the same rule in the Leave report.
+- **Status:** Fixed (Q8).
 
 ### 4.4 New notifications look about 5.5 hours old
 

@@ -421,8 +421,10 @@ function LeaveReport() {
       let pending = 0;
       for (const leave of data.leaves) {
         if (leave.employee_id !== emp.id) continue;
-        if (String(leave.start_date).slice(0, 4) !== String(year)) continue;
-        if (leave.status === 'Approved') totals[leave.leave_type] = (totals[leave.leave_type] || 0) + leave.days;
+        // Leave across New Year counts in each year for its own days.
+        const days = leave.days_by_year[year];
+        if (days === undefined) continue;
+        if (leave.status === 'Approved') totals[leave.leave_type] = (totals[leave.leave_type] || 0) + days;
         if (leave.status === 'Pending') pending += 1;
       }
       return { emp, totals, pending };

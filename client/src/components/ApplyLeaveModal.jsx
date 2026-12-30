@@ -83,6 +83,9 @@ export default function ApplyLeaveModal({ balances = null, employees = null, hol
           : 'The selected dates contain no working days.'
       : 'Weekends and company holidays are not counted as leave days.';
 
+  const crossesYear =
+    !form.half_day && form.start_date && form.end_date && form.start_date.slice(0, 4) < form.end_date.slice(0, 4);
+
   const selectedBalance = balances?.find((b) => b.type === form.leave_type);
   const typeHint =
     balances && selectedBalance && selectedBalance.entitlement !== null
@@ -192,6 +195,7 @@ export default function ApplyLeaveModal({ balances = null, employees = null, hol
           <div className="span-2">
             <p className="leave-days-note" role="status">
               {daysNote}
+          {crossesYear ? ' Each year’s days are taken from that year’s balance.' : ''}
             </p>
           </div>
           <div className="span-2">

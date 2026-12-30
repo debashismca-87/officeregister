@@ -1,6 +1,13 @@
 import express, { Router } from 'express';
 import { db, nextEmployeeCode } from '../db.mjs';
-import { authRequired, hashPassword, requireRole, isSoleActiveOwner } from '../auth.mjs';
+import {
+  authRequired,
+  hasOtherActiveOwner,
+  hashPassword,
+  isProtectedOwner,
+  isSoleActiveOwner,
+  requireRole
+} from '../auth.mjs';
 import {
   EMPLOYEE_STATUSES,
   EMPLOYMENT_TYPES,
@@ -455,17 +462,11 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
       error: 'Only a company owner can change the status or exit date of an HR or administrator employee.'
     });
   }
-  if (
-    linked &&
-    linked.is_owner &&
-    linked.active &&
-    data.status === 'Resigned' &&
-    (existing.status !== 'Resigned' || (existing.exit_date || '') !== (data.exit_date || ''))
-  ) {
-    const otherActiveOwners = db
-      .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
-      .get(linked.id).c;
-    if (otherActiveOwners === 0) {
+  if (linked && data.status === 'Resigned' && statusOrExitChanged) {
+    if (isProtectedOwner(linked.id, req.user)) {
+      return res.status(403).json({ error: 'Only the company owner themselves can record their own exit.' });
+    }
+    if (linked.is_owner && linked.active && !hasOtherActiveOwner(linked.id)) {
       return res.status(400).json({ error: 'At least one active company owner is required.' });
     }
   }
@@ -478,6 +479,9 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     // N1: only a company owner may change a company owner's login email (even via an admin caller).
     if (linked.is_owner && !req.user.isOwner) {
       return res.status(403).json({ error: "Only a company owner can change a company owner's login email." });
+    }
+    if (isProtectedOwner(linked.id, req.user)) {
+      return res.status(403).json({ error: "You cannot change another company owner's login email." });
     }
     if (linked.role === 'admin' && req.user.role !== 'admin') {
       return res.status(403).json({ error: "Only an administrator can change an administrator's login email." });
@@ -601,13 +605,10 @@ router.delete('/:id', requireRole('admin'), (req, res) => {
     if (!req.user.isOwner) {
       return res.status(403).json({ error: 'Only a company owner can delete an employee linked to a company owner.' });
     }
-    if (linkedAccount.active) {
-      const otherActiveOwners = db
-        .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
-        .get(linkedAccount.id).c;
-      if (otherActiveOwners === 0) {
-        return res.status(400).json({ error: 'At least one active company owner is required.' });
-      }
+    if (isProtectedOwner(linkedAccount.id, req.user)) {
+      return res.status(403).json({
+        error: "You cannot delete another company owner's record. They must give up owner status first."
+      });
     }
   }
 

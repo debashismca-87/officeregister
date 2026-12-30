@@ -141,6 +141,7 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `notes` | TEXT DEFAULT '' | shown on payslip |
 | `processed_at` | TEXT | set when status leaves Draft |
 | `payment_date` | TEXT | set when status becomes Paid |
+| `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount` | REAL/INTEGER, nullable | How basic pay was worked out (Q3/Q4); NULL on older payslips |
 | `created_at` | TEXT | |
 
 ### `holidays`
@@ -262,7 +263,7 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
    - `employees`: `reporting_manager_id`, `probation_end_date`, `confirmation_date`, `exit_date`, `exit_reason`, `photo`, `pf_enabled`, `esi_enabled`, `pt_enabled`
    - `users`: `must_change_password`, `is_owner` (existing DBs: earliest admin promoted to owner once when added), `token_version`
    - `leave_requests`: `half_day`
-   - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`
+   - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`, `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount`
    - **N4 backfill (idempotent):** `Resigned` employees without an `exit_date` are given a fixed stored date — `COALESCE(date(updated_at), date(joining_date), date('now'))` — once at startup, never re-derived from today on each request.
 4. New tables (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`) are created by step 1 for old databases automatically.
 

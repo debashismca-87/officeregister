@@ -128,8 +128,14 @@ try {
   const owner2 = (await call('POST', '/users', owner, {
     name: 'Owner Two', email: 'owner.two@test.in', password: 'Temp@123456', role: 'admin', is_owner: true
   })).data.user;
+  // The second owner counts once they have signed in and set their own password.
+  const owner2Temp = await login('owner.two@test.in', 'Temp@123456');
+  const owner2Token = (await call('POST', '/auth/change-password', owner2Temp, {
+    current_password: 'Temp@123456', new_password: 'Changed@123456'
+  })).data.token;
   res = await call('PATCH', `/users/${ownerId}`, owner, { employee_id: null });
   check('R2 owner cannot change their own link when another owner is active', res.status === 400, res);
+  await call('PATCH', `/users/${owner2.id}`, owner2Token, { is_owner: false });
   await call('DELETE', `/users/${owner2.id}`, owner);
   res = await call('PATCH', `/users/${admin2.userId}`, admin2.token, { employee_id: null });
   check('R2 non-owner admin still cannot change their own link', res.status === 400, res);

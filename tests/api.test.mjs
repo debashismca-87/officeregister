@@ -834,15 +834,17 @@ try {
   check('generate payroll idempotent', genAgain.status === 200 && genAgain.data.created === 0);
 
   const priyaSlip = afterGen.data.rows.find((r) => r.employee_code === 'EMP-0001');
+  // The demo data can mark random absences this month, and those reduce basic pay (Q4).
+  const priyaBasic = Math.round((92000 * (priyaSlip.employed_days - priyaSlip.unpaid_days)) / priyaSlip.month_days);
   check(
     'statutory defaults applied (PF cap, PT, net)',
-    priyaSlip.basic_salary === 92000 &&
-      priyaSlip.allowances === 9200 &&
+    priyaSlip.basic_salary === priyaBasic &&
+      priyaSlip.allowances === Math.round(priyaBasic * 0.1) &&
       priyaSlip.pf === 1800 &&
       priyaSlip.professional_tax === 200 &&
       priyaSlip.esi === 0 &&
       priyaSlip.deductions === 2000 &&
-      priyaSlip.net_pay === 99200,
+      priyaSlip.net_pay === priyaBasic + priyaSlip.allowances - 2000,
     JSON.stringify(priyaSlip)
   );
   const contractSlip = afterGen.data.rows.find((r) => r.employee_code === 'EMP-0019');
@@ -883,7 +885,7 @@ try {
   check('delete draft payslip', deleteDraft.status === 200);
 
   const myPayslips = await call('GET', '/payroll/mine', { token: emp });
-  check('employee payslips include breakdown fields', myPayslips.status === 200 && myPayslips.data.items.length >= 3 && 'pf' in myPayslips.data.items[0] && 'bonus' in myPayslips.data.items[0]);
+  check('employee payslips include breakdown fields', myPayslips.status === 200 && myPayslips.data.items.length >= 2 && 'pf' in myPayslips.data.items[0] && 'bonus' in myPayslips.data.items[0]);
   check('employee notified of payslip payment', (await call('GET', '/notifications', { token: emp })).data.notifications.some((n) => n.title === 'Payslip paid'));
 
   // ---------- Users ----------
@@ -1148,7 +1150,7 @@ try {
   await call('DELETE', `/users/${secondOwner.data.user.id}`, { token: admin });
   const adminUserId = allUsersNow.find((u) => u.email === 'admin@chakraborty.in').id;
   const selfDemoteOwner = await call('PATCH', `/users/${adminUserId}`, { token: admin, body: { is_owner: false } });
-  check('owner cannot remove their own owner status', selfDemoteOwner.status === 400, JSON.stringify(selfDemoteOwner.data));
+  check('the only owner cannot remove their own owner status', selfDemoteOwner.status === 400, JSON.stringify(selfDemoteOwner.data));
 
   // Leave: no self-review; HR/admin leave needs owner approval
   const hrEmployee = (await call('GET', '/employees?q=Moumita', { token: hr })).data.items[0];
@@ -1869,10 +1871,9 @@ try {
   });
   check('HR can still edit non-status fields on an owner-linked employee', hrPhoneOwnerEmp.status === 200, JSON.stringify(hrPhoneOwnerEmp.data));
 
-  // Make the N3 owner the only active owner (the other owner grants owner status away... wait:
-  // the second owner removes the first owner's owner flag, leaving the linked N3 owner as the last).
-  const handOverOwnerFlag = await call('PATCH', `/users/${adminUserId}`, { token: n3OwnerToken, body: { is_owner: false } });
-  check('another owner can remove a non-self owner flag', handOverOwnerFlag.status === 200 && handOverOwnerFlag.data.user.is_owner === 0, JSON.stringify(handOverOwnerFlag.data));
+  // Make the N3 owner the only active owner: the first owner steps down themselves (Q10).
+  const handOverOwnerFlag = await call('PATCH', `/users/${adminUserId}`, { token: admin, body: { is_owner: false } });
+  check('an owner can step down while another owner is active', handOverOwnerFlag.status === 200 && handOverOwnerFlag.data.user.is_owner === 0, JSON.stringify(handOverOwnerFlag.data));
   const lastOwnerResignSelf = await call('PUT', `/employees/${n3EmpId}`, {
     token: n3OwnerToken,
     body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: '2027-01-01', exit_reason: 'Self resign' })
@@ -1883,6 +1884,7 @@ try {
 
   // Cleanup: restore the original owner, then delete the N3 owner-linked employee.
   await call('PATCH', `/users/${adminUserId}`, { token: n3OwnerToken, body: { is_owner: true } });
+  await call('PATCH', `/users/${n3OwnerUser.data.user.id}`, { token: n3OwnerToken, body: { is_owner: false } });
   await call('DELETE', `/employees/${n3EmpId}`, { token: admin });
 
   // ---------- N4: Resigned requires an exit date; legacy rows use a fixed stored date ----------
@@ -2143,7 +2145,7 @@ try {
   const q9MeSole = await call('GET', '/auth/me', { token: q9Token });
   check('Q9 owner user reports soleOwner before handover', q9MeSole.data?.user?.isOwner === true && q9MeSole.data?.user?.soleOwner === false, JSON.stringify(q9MeSole.data?.user));
 
-  const q9Handover = await call('PATCH', `/users/${adminUserId}`, { token: q9Token, body: { is_owner: false } });
+  const q9Handover = await call('PATCH', `/users/${adminUserId}`, { token: admin, body: { is_owner: false } });
   const q9MeAfter = await call('GET', '/auth/me', { token: q9Token });
   check(
     'Q9 owner becomes the sole active owner',

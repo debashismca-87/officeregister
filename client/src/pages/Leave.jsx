@@ -10,6 +10,7 @@ import LeaveCalendar from '../components/LeaveCalendar.jsx';
 import {
   Alert,
   Avatar,
+  ConfirmDialog,
   EmptyState,
   ErrorBlock,
   Field,
@@ -19,7 +20,7 @@ import {
   SkeletonTable,
   StatusBadge
 } from '../ui.jsx';
-import { formatDate, formatDateRange, isEmployedOn } from '../format.js';
+import { formatDate, formatDateRange, isEmployedOn, todayStr } from '../format.js';
 
 const STATUS_TABS = ['All', 'Pending', 'Approved', 'Rejected', 'Cancelled'];
 
@@ -31,6 +32,7 @@ export default function Leave() {
 
 function LeaveApprovals() {
   const { user } = useAuth();
+  const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusParam = searchParams.get('status');
   const activeTab = STATUS_TABS.includes(statusParam) ? statusParam : 'All';
@@ -44,6 +46,9 @@ function LeaveApprovals() {
   const [reloadKey, setReloadKey] = useState(0);
   const [review, setReview] = useState(null);
   const [applyOpen, setApplyOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelWarning, setCancelWarning] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -83,6 +88,21 @@ function LeaveApprovals() {
 
   function changeTab(tab) {
     setSearchParams(tab === 'All' ? {} : { status: tab }, { replace: true });
+  }
+
+  async function confirmCancel() {
+    setCancelBusy(true);
+    try {
+      const res = await api(`/leaves/${cancelling.id}/cancel`, { method: 'PATCH' });
+      setCancelWarning(res.warning || '');
+      toast.success('Leave cancelled and the balance restored.');
+      setCancelling(null);
+      setReloadKey((n) => n + 1);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setCancelBusy(false);
+    }
   }
 
   // Owner decision Q1: nobody reviews their own leave; HR/admin leave needs a company owner.
@@ -157,6 +177,8 @@ function LeaveApprovals() {
               </button>
             ))}
           </div>
+
+          {cancelWarning ? <Alert tone="warning">{cancelWarning}</Alert> : null}
 
           {error && !items ? (
             <ErrorBlock message={error} onRetry={() => setReloadKey((n) => n + 1)} />
@@ -248,6 +270,14 @@ function LeaveApprovals() {
                           ) : (
                             <span className="entity-meta">{reviewBlockedHint(leave)}</span>
                           )
+                        ) : leave.status === 'Approved' && leave.start_date > todayStr() && canReview(leave) ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setCancelling(leave)}
+                          >
+                            Cancel leave
+                          </button>
                         ) : null}
                       </td>
                     </tr>
@@ -270,6 +300,23 @@ function LeaveApprovals() {
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(cancelling)}
+        title="Cancel approved leave"
+        message={
+          cancelling
+            ? `Cancel ${cancelling.first_name} ${cancelling.last_name}'s ${cancelling.leave_type.toLowerCase()} leave for ${formatDateRange(cancelling.start_date, cancelling.end_date)}? The days go back to their balance and they are notified.`
+            : ''
+        }
+        confirmLabel="Cancel leave"
+        cancelLabel="Keep leave"
+        busy={cancelBusy}
+        onConfirm={confirmCancel}
+        onClose={() => {
+          if (!cancelBusy) setCancelling(null);
+        }}
+      />
 
       {applyOpen && employees.length > 0 ? (
         <ApplyLeaveModal

@@ -1,6 +1,13 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
-import { authRequired, hashPassword, isSoleActiveOwner, requireRole } from '../auth.mjs';
+import {
+  authRequired,
+  hasOtherActiveOwner,
+  hashPassword,
+  isProtectedOwner,
+  isSoleActiveOwner,
+  requireRole
+} from '../auth.mjs';
 import { ROLES, isValidEmail, str } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
 
@@ -26,6 +33,7 @@ function checkEmployeeLink(employeeId, excludeUserId = null) {
 
 router.get('/', (req, res) => {
   const users = db.prepare(`${USER_SELECT} ORDER BY u.id ASC`).all();
+  for (const user of users) user.protected_owner = isProtectedOwner(user.id, req.user);
   res.json({ users });
 });
 
@@ -133,21 +141,34 @@ router.patch('/:id', (req, res) => {
   if (id === req.user.id) {
     if (next.active === 0) return res.status(400).json({ error: 'You cannot deactivate your own account.' });
     if (next.role !== 'admin') return res.status(400).json({ error: 'You cannot remove your own admin role.' });
-    if (existing.is_owner && nextIsOwner === 0) {
-      return res.status(400).json({ error: 'You cannot remove your own owner status.' });
+  }
+
+  // Q10: another owner's sign-in, role and status are theirs alone to change. Linking them to
+  // someone who has resigned would also end their access.
+  if (isProtectedOwner(id, req.user)) {
+    const linksToLeaver =
+      employeeLinkChanged &&
+      next.employee_id !== null &&
+      db.prepare('SELECT status FROM employees WHERE id = ?').get(next.employee_id)?.status === 'Resigned';
+    if (
+      roleChanged ||
+      linksToLeaver ||
+      nextIsOwner !== existing.is_owner ||
+      (existing.active && !next.active) ||
+      next.email !== existing.email.toLowerCase() ||
+      (body.password !== undefined && body.password !== '')
+    ) {
+      return res.status(403).json({
+        error: "You cannot change another company owner's sign-in, role or status. They must do it themselves."
+      });
     }
   }
 
   // Always keep at least one active company owner.
   const removesActiveOwner =
     existing.is_owner && existing.active && (nextIsOwner === 0 || next.role !== 'admin' || next.active === 0);
-  if (removesActiveOwner) {
-    const otherActiveOwners = db
-      .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
-      .get(id).c;
-    if (otherActiveOwners === 0) {
-      return res.status(400).json({ error: 'At least one active company owner is required.' });
-    }
+  if (removesActiveOwner && !hasOtherActiveOwner(id)) {
+    return res.status(400).json({ error: 'At least one active company owner is required.' });
   }
 
   const dup = db
@@ -206,8 +227,8 @@ router.delete('/:id', (req, res) => {
   const existing = db.prepare('SELECT id, name, email, role, is_owner, active FROM users WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Portal account not found.' });
 
-  // N1: only a company owner may delete a company owner's account, and the last active owner
-  // can never be removed.
+  // N1/Q10: owners who still work here step down themselves. The caller is always another active
+  // owner at this point, so at least one remains.
   if (existing.is_owner && !req.user.isOwner) {
     return res.status(403).json({ error: "Only a company owner can delete a company owner's account." });
   }
@@ -216,13 +237,10 @@ router.delete('/:id', (req, res) => {
   if (['hr', 'admin'].includes(existing.role) && !req.user.isOwner) {
     return res.status(403).json({ error: 'Only a company owner can delete HR and administrator accounts.' });
   }
-  if (existing.is_owner && existing.active) {
-    const otherActiveOwners = db
-      .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
-      .get(id).c;
-    if (otherActiveOwners === 0) {
-      return res.status(400).json({ error: 'At least one active company owner is required.' });
-    }
+  if (isProtectedOwner(id, req.user)) {
+    return res.status(403).json({
+      error: "You cannot delete another company owner's account. They must give up owner status first."
+    });
   }
 
   db.prepare('DELETE FROM users WHERE id = ?').run(id);

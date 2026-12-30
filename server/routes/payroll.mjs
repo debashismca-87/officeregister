@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
+import { isPayslipStale, payrollForMonth } from '../payroll-utils.mjs';
 import {
   isMonthStr,
   monthBounds,
@@ -55,14 +56,25 @@ function canChangePayslip(req, res, employeeId, action = 'edit') {
   return true;
 }
 
-export function statutoryDefaults(employee, basic, allowances = 0, bonus = 0) {
+/**
+ * ESI eligibility uses the full monthly gross (`fullGross`), so a part month or unpaid days do not
+ * bring someone above the limit into ESI. The rates themselves are unconfirmed (Q5).
+ */
+export function statutoryDefaults(employee, basic, allowances = 0, bonus = 0, fullGross = basic + allowances + bonus) {
   const gross = basic + allowances + bonus;
   const pf = employee.pf_enabled
     ? Math.min(Math.round(Math.min(basic, PF_WAGE_CAP) * 0.12), Math.round(PF_WAGE_CAP * 0.12))
     : 0;
-  const esi = employee.esi_enabled && gross <= 21000 ? Math.round(gross * 0.0075) : 0;
+  const esi = employee.esi_enabled && fullGross <= 21000 ? Math.round(gross * 0.0075) : 0;
   const pt = employee.pt_enabled && gross >= 15000 ? 200 : 0;
   return { pf, esi, pt };
+}
+
+/** Default amounts for a payslip, from its calculated basic pay. */
+function defaultAmounts(pay) {
+  const allowances = Math.round(pay.basic_salary * 0.1);
+  const fullGross = pay.monthly_salary + Math.round(pay.monthly_salary * 0.1);
+  return { allowances, ...statutoryDefaults(pay.employee, pay.basic_salary, allowances, 0, fullGross) };
 }
 
 router.get('/', requireRole('admin', 'hr'), (req, res) => {
@@ -114,25 +126,50 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
     }
   );
 
-  const activeEmployees = db
-    .prepare("SELECT COUNT(*) AS c FROM employees WHERE status != 'Resigned'")
-    .get().c;
+  const pay = payrollForMonth(month);
+  for (const row of rows) row.stale = isPayslipStale(row, pay.get(row.employee_id));
+  const generated = new Set(rows.map((row) => row.employee_id));
   const lock = getLock(month);
 
   res.json({
     month,
     rows,
     totals,
-    activeEmployees,
+    activeEmployees: pay.size,
+    missing: [...pay.keys()].filter((id) => !generated.has(id)).length,
     locked: Boolean(lock?.locked),
     lock: lock?.locked ? { at: lock.locked_at, by: lock.locked_by } : null
   });
 });
 
+/** What generating this month would do, and past working days nobody has marked (Q4). */
+router.get('/preview', requireRole('admin', 'hr'), (req, res) => {
+  const month = str(req.query.month);
+  if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
+  const generated = new Set(
+    db.prepare('SELECT employee_id FROM payroll WHERE month = ?').all(month).map((row) => row.employee_id)
+  );
+  const pending = [...payrollForMonth(month).values()].filter((pay) => !generated.has(pay.employee.id));
+  res.json({
+    month,
+    toGenerate: pending.length,
+    monthComplete: monthBounds(month).end < todayStr(),
+    unmarked: pending
+      .filter((pay) => pay.unmarked_days > 0)
+      .map((pay) => ({
+        employee_id: pay.employee.id,
+        name: `${pay.employee.first_name} ${pay.employee.last_name}`,
+        employee_code: pay.employee.employee_code,
+        days: pay.unmarked_days
+      }))
+  });
+});
+
+// Q6: staff see their payslips only once they are processed.
 router.get('/mine', (req, res) => {
   if (!req.user.employeeId) return res.json({ items: [] });
   const items = db
-    .prepare('SELECT * FROM payroll WHERE employee_id = ? ORDER BY month DESC')
+    .prepare("SELECT * FROM payroll WHERE employee_id = ? AND status != 'Draft' ORDER BY month DESC")
     .all(req.user.employeeId);
   res.json({ items });
 });
@@ -143,30 +180,28 @@ router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
   if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
   if (!assertUnlocked(month, res)) return;
 
-  const { end } = monthBounds(month);
-  const employees = db
-    .prepare(
-      "SELECT id, first_name, last_name, monthly_salary, pf_enabled, esi_enabled, pt_enabled FROM employees WHERE status != 'Resigned' AND joining_date <= ? ORDER BY id"
-    )
-    .all(end);
+  const employees = [...payrollForMonth(month).values()];
 
   const insert = db.prepare(
     `INSERT OR IGNORE INTO payroll
       (employee_id, month, basic_salary, allowances, bonus, arrears, pf, esi, professional_tax,
-       tds, other_deductions, deductions, net_pay, status)
-     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, 0, 0, ?, ?, 'Draft')`
+       tds, other_deductions, deductions, net_pay, status,
+       monthly_salary, month_days, employed_days, unpaid_days, unpaid_amount)
+     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, 0, 0, ?, ?, 'Draft', ?, ?, ?, ?, ?)`
   );
 
   let created = 0;
   db.exec('BEGIN');
   try {
-    for (const emp of employees) {
-      const basic = Number(emp.monthly_salary);
-      const allowances = Math.round(basic * 0.1);
-      const { pf, esi, pt } = statutoryDefaults(emp, basic, allowances, 0);
+    for (const pay of employees) {
+      const basic = pay.basic_salary;
+      const { allowances, pf, esi, pt } = defaultAmounts(pay);
       const deductions = round2(pf + esi + pt);
       const net = round2(basic + allowances - deductions);
-      const result = insert.run(emp.id, month, basic, allowances, pf, esi, pt, deductions, net);
+      const result = insert.run(
+        pay.employee.id, month, basic, allowances, pf, esi, pt, deductions, net,
+        pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount
+      );
       created += Number(result.changes);
     }
     db.exec('COMMIT');
@@ -183,7 +218,7 @@ router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
     message:
       created > 0
         ? `Generated ${created} payslip${created === 1 ? '' : 's'} for ${month}${employees.length - created > 0 ? `, ${employees.length - created} already existed` : ''}.`
-        : `All active employees already have a payslip for ${month}.`
+        : `Everyone employed in ${month} already has a payslip.`
   });
 });
 
@@ -405,6 +440,48 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
 
   const updated = db.prepare('SELECT * FROM payroll WHERE id = ?').get(id);
   res.json({ item: updated });
+});
+
+/**
+ * Brings an unpaid payslip up to date with the current salary, dates, leave and attendance.
+ * Allowances, PF, ESI and professional tax return to their defaults; other amounts are kept.
+ */
+router.post('/:id/recalculate', requireRole('admin', 'hr'), (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM payroll WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: 'Payslip not found.' });
+  if (!canChangePayslip(req, res, row.employee_id, 'edit')) return;
+  if (!assertUnlocked(row.month, res)) return;
+  if (row.status === 'Paid') {
+    return res.status(409).json({ error: 'Paid payslips are locked and cannot be edited.' });
+  }
+  const pay = payrollForMonth(row.month, row.employee_id).get(row.employee_id);
+  if (!pay) {
+    return res.status(409).json({ error: `This employee was not employed in ${row.month}, so there is nothing to pay.` });
+  }
+
+  const { allowances, pf, esi, pt } = defaultAmounts(pay);
+  const deductions = round2(pf + esi + pt + Number(row.tds) + Number(row.other_deductions));
+  const net = round2(pay.basic_salary + allowances + Number(row.bonus) + Number(row.arrears) - deductions);
+  if (net < 0) {
+    return res.status(400).json({ error: 'Net pay would be negative. Reduce TDS or other deductions first.' });
+  }
+  db.prepare(
+    `UPDATE payroll SET basic_salary = ?, allowances = ?, pf = ?, esi = ?, professional_tax = ?, deductions = ?,
+       net_pay = ?, monthly_salary = ?, month_days = ?, employed_days = ?, unpaid_days = ?, unpaid_amount = ?
+     WHERE id = ?`
+  ).run(
+    pay.basic_salary, allowances, pf, esi, pt, deductions, net,
+    pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount, id
+  );
+  logAudit(
+    req,
+    'recalculated payslip',
+    'Payroll',
+    id,
+    `${pay.employee.first_name} ${pay.employee.last_name} · ${row.month} · net ${row.net_pay} → ${net}`
+  );
+  res.json({ item: db.prepare('SELECT * FROM payroll WHERE id = ?').get(id) });
 });
 
 router.delete('/:id', requireRole('admin', 'hr'), (req, res) => {

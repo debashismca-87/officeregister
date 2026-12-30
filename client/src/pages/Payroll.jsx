@@ -7,6 +7,7 @@ import MonthPicker from '../components/MonthPicker.jsx';
 import {
   Alert,
   Avatar,
+  Badge,
   ConfirmDialog,
   EmptyState,
   ErrorBlock,
@@ -39,6 +40,7 @@ function PayrollRegister() {
 
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [preview, setPreview] = useState(null);
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [busyDelete, setBusyDelete] = useState(false);
@@ -63,6 +65,22 @@ function PayrollRegister() {
       active = false;
     };
   }, [month, reloadKey]);
+
+  useEffect(() => {
+    if (!generateOpen) return undefined;
+    let active = true;
+    setPreview(null);
+    api(`/payroll/preview?month=${month}`)
+      .then((res) => {
+        if (active) setPreview(res);
+      })
+      .catch((err) => {
+        if (active) setPreview({ error: err.message });
+      });
+    return () => {
+      active = false;
+    };
+  }, [generateOpen, month]);
 
   async function generate() {
     setGenerating(true);
@@ -124,6 +142,10 @@ function PayrollRegister() {
         'Employee',
         'Employee code',
         'Department',
+        'Monthly salary',
+        'Days in month',
+        'Days employed',
+        'Unpaid days',
         'Basic salary',
         'Allowances',
         'Bonus',
@@ -142,6 +164,10 @@ function PayrollRegister() {
         `${row.first_name} ${row.last_name}`,
         row.employee_code,
         row.department_name || '',
+        row.monthly_salary ?? '',
+        row.month_days ?? '',
+        row.employed_days ?? '',
+        row.unpaid_days ?? '',
         row.basic_salary,
         row.allowances,
         row.bonus,
@@ -163,7 +189,8 @@ function PayrollRegister() {
   const isFirstLoad = !data && !error;
   const hasRows = Boolean(data && data.rows.length > 0);
   const locked = Boolean(data?.locked);
-  const missing = data ? Math.max(0, data.activeEmployees - data.rows.length) : 0;
+  const missing = data ? data.missing : 0;
+  const staleCount = data ? data.rows.filter((row) => row.stale).length : 0;
 
   // Owner decision Q1: no self-approval; HR/administrator payslips need a company owner.
   const canManageRow = (row) => {
@@ -205,7 +232,7 @@ function PayrollRegister() {
           ? `${data.totals.draft} draft · ${data.totals.processed} processed · ${data.totals.paid} paid${
               locked ? ' · locked' : ''
             }`
-          : `${data.activeEmployees} active employees`
+          : `${data.activeEmployees} employed this month`
       },
       {
         label: 'Gross earnings',
@@ -250,7 +277,9 @@ function PayrollRegister() {
     'mark-paid': {
       title: `Mark payslips paid · ${formatMonth(month)}`,
       message: data
-        ? `Mark the permitted processed payslip${data.totals.processed === 1 ? '' : 's'} for ${formatMonth(month)} as Paid with today's payment date? ${markPaidWillSkip ? `${protectedProcessed.length} payslip${protectedProcessed.length === 1 ? '' : 's'} you are not allowed to pay (your own payslip, or HR/administrator payslips without a company owner) will be skipped. ` : ''}Draft payslips are left unchanged.`
+        ? `Mark the permitted processed payslip${data.totals.processed === 1 ? '' : 's'} for ${formatMonth(month)} as Paid with today's payment date? ${markPaidWillSkip ? `${protectedProcessed.length} payslip${protectedProcessed.length === 1 ? '' : 's'} you are not allowed to pay (your own payslip, or HR/administrator payslips without a company owner) will be skipped. ` : ''}${
+            staleCount > 0 ? `${staleCount} payslip${staleCount === 1 ? ' is' : 's are'} out of date; recalculate first, because paid payslips cannot be changed. ` : ''
+          }Draft payslips are left unchanged.`
         : '',
       confirmLabel: 'Mark paid',
       tone: 'primary'
@@ -333,6 +362,17 @@ function PayrollRegister() {
             </Alert>
           ) : null}
 
+          {staleCount > 0 ? (
+            <Alert tone="warning">
+              <span>
+                <strong>
+                  {staleCount} payslip{staleCount === 1 ? ' is' : 's are'} out of date.
+                </strong>{' '}
+                Salary, dates, leave or attendance changed after generation. Open each one and recalculate it.
+              </span>
+            </Alert>
+          ) : null}
+
           {!hasRows ? (
             <div className="panel" style={{ marginTop: locked ? 12 : 0 }}>
               <EmptyState
@@ -389,7 +429,14 @@ function PayrollRegister() {
                         </div>
                       </td>
                       <td>{row.department_name || '—'}</td>
-                      <td className="num">{formatCurrency(row.basic_salary)}</td>
+                      <td className="num">
+                        {formatCurrency(row.basic_salary)}
+                        {isReducedPay(row) ? (
+                          <span className="entity-meta block">
+                            {row.employed_days - row.unpaid_days} of {row.month_days} days
+                          </span>
+                        ) : null}
+                      </td>
                       <td className="num">{formatCurrency(row.allowances)}</td>
                       <td className="num">{formatCurrency(row.bonus)}</td>
                       <td className="num">{formatCurrency(row.deductions)}</td>
@@ -398,6 +445,7 @@ function PayrollRegister() {
                       </td>
                       <td>
                         <StatusBadge status={row.status} />
+                        {row.stale ? <Badge tone="amber">Out of date</Badge> : null}
                       </td>
                       <td>
                         <div className="row-actions">
@@ -465,11 +513,11 @@ function PayrollRegister() {
         }
       >
         <p className="confirm-text">
-          Draft payslips are created for every active employee who does not already have one for{' '}
-          {formatMonth(month)}. Existing payslips are left untouched.
+          Draft payslips are created for everyone employed in {formatMonth(month)} who does not already have one. Existing payslips are left untouched.
         </p>
         <ul className="modal-list">
-          <li>Basic salary comes from the employee's monthly salary.</li>
+          <li>Basic salary is the monthly salary, by calendar days for anyone who joins or leaves during the month.</li>
+          <li>Approved unpaid leave and days marked Absent are deducted. Unmarked days are not.</li>
           <li>Allowances default to 10% of basic salary; bonus and arrears start at zero.</li>
           <li>PF defaults to 12% of basic capped at ₹1,800, ESI to 0.75% when enabled and gross ≤ ₹21,000, and professional tax to ₹200 when gross ≥ ₹15,000, based on each employee's statutory settings.</li>
           <li>Everything can be adjusted per payslip before marking it processed or paid.</li>
@@ -477,9 +525,31 @@ function PayrollRegister() {
         {data ? (
           <p className="field-hint">
             {missing > 0
-              ? `${missing} active employee${missing === 1 ? '' : 's'} currently without a payslip for this month.`
-              : 'Every active employee already has a payslip for this month.'}
+              ? `${missing} employee${missing === 1 ? '' : 's'} currently without a payslip for this month.`
+              : 'Everyone employed this month already has a payslip.'}
           </p>
+        ) : null}
+        {preview?.error ? <Alert>Attendance could not be checked: {preview.error}</Alert> : null}
+        {preview?.toGenerate > 0 && !preview.monthComplete ? (
+          <Alert tone="info">
+            This month is not over. Payslips are flagged as out of date if leave or attendance changes later.
+          </Alert>
+        ) : null}
+        {preview?.unmarked?.length > 0 ? (
+          <Alert tone="warning">
+            <div>
+              <strong>Check attendance first.</strong> These working days have no attendance or leave and will be paid
+              in full:
+              <ul className="modal-list">
+                {preview.unmarked.slice(0, 8).map((item) => (
+                  <li key={item.employee_id}>
+                    {item.name} ({item.employee_code}): {item.days} day{item.days === 1 ? '' : 's'}
+                  </li>
+                ))}
+                {preview.unmarked.length > 8 ? <li>and {preview.unmarked.length - 8} more</li> : null}
+              </ul>
+            </div>
+          </Alert>
         ) : null}
       </Modal>
 
@@ -488,6 +558,7 @@ function PayrollRegister() {
           key={editing.id}
           row={editing}
           monthLocked={locked}
+          canManage={canManageRow(editing)}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -528,7 +599,26 @@ function PayrollRegister() {
   );
 }
 
-function PayrollEditModal({ row, monthLocked, onClose, onSaved }) {
+/** Whether part of the month is unpaid. Older payslips have no day counts. */
+function isReducedPay(slip) {
+  return slip.monthly_salary != null && slip.employed_days - slip.unpaid_days < slip.month_days;
+}
+
+/** Explains how basic pay was worked out when it is less than the full monthly salary. */
+function PayBasis({ slip }) {
+  if (!isReducedPay(slip)) return null;
+  return (
+    <p className="field-hint">
+      Monthly salary {formatCurrency(slip.monthly_salary)}. Employed {slip.employed_days} of {slip.month_days} days
+      {slip.unpaid_days > 0
+        ? `, less ${slip.unpaid_days} unpaid day${slip.unpaid_days === 1 ? '' : 's'} (${formatCurrency(slip.unpaid_amount)})`
+        : ''}
+      .
+    </p>
+  );
+}
+
+function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
   const toast = useToast();
   const lockedRow = row.status === 'Paid';
   const readOnly = lockedRow || monthLocked;
@@ -559,6 +649,19 @@ function PayrollEditModal({ row, monthLocked, onClose, onSaved }) {
 
   function update(field) {
     return (event) => setValues((prev) => ({ ...prev, [field]: event.target.value }));
+  }
+
+  async function recalculate() {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/payroll/${row.id}/recalculate`, { method: 'POST' });
+      toast.success('Payslip recalculated.');
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
   }
 
   async function save(event) {
@@ -636,6 +739,21 @@ function PayrollEditModal({ row, monthLocked, onClose, onSaved }) {
               : `Payroll for ${formatMonth(row.month)} is locked. Unlock the month to change this payslip.`}
           </Alert>
         ) : null}
+
+        {row.stale && !readOnly && canManage ? (
+          <Alert tone="warning">
+            <div>
+              <p>
+                Salary, dates, leave or attendance changed after this payslip was generated. Recalculating resets
+                allowances, PF, ESI and professional tax to their defaults and keeps the other saved amounts.
+              </p>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={recalculate} disabled={busy}>
+                Recalculate
+              </button>
+            </div>
+          </Alert>
+        ) : null}
+        <PayBasis slip={row} />
 
         <div className="form-grid">
           <Field label="Basic salary (₹)" htmlFor="slip-basic">
@@ -824,7 +942,7 @@ function MyPayslips() {
           <EmptyState
             icon={<Wallet size={20} aria-hidden="true" />}
             title="No payslips yet"
-            text="Your payslips will appear here once HR generates payroll for the month."
+            text="Your payslips will appear here once HR has processed payroll for the month."
           />
         </div>
       ) : (
@@ -993,6 +1111,7 @@ function PayslipModal({ slip, employee, onClose }) {
           </div>
         </div>
 
+        <PayBasis slip={slip} />
         {slip.payment_date ? <p className="field-hint">Paid on {formatDate(slip.payment_date)}.</p> : null}
         {slip.processed_at ? (
           <p className="field-hint">Processed on {formatDate(String(slip.processed_at).slice(0, 10))}.</p>

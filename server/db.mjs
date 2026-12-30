@@ -271,6 +271,12 @@ ensureColumn('payroll', 'professional_tax', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('payroll', 'tds', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('payroll', 'other_deductions', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('payroll', 'payment_date', 'TEXT');
+// Q3/Q4: how the basic pay was worked out. NULL on payslips generated before these existed.
+ensureColumn('payroll', 'monthly_salary', 'REAL');
+ensureColumn('payroll', 'month_days', 'INTEGER');
+ensureColumn('payroll', 'employed_days', 'INTEGER');
+ensureColumn('payroll', 'unpaid_days', 'REAL');
+ensureColumn('payroll', 'unpaid_amount', 'REAL');
 
 // N4: Resigned employees must have an exit date. Existing rows without one get a fixed stored
 // date (last-updated date, then joining date) instead of a window that renews from today.

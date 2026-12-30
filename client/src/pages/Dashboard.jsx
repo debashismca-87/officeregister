@@ -564,7 +564,7 @@ function EmployeeDashboard() {
             ) : (
               <EmptyState
                 title="No payslips yet"
-                text="Your salary slips will appear here once payroll is generated."
+                text="Your salary slips will appear here once payroll is processed."
               />
             )}
           </div>

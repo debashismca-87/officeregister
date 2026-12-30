@@ -28,7 +28,7 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | 500 | Unexpected server error (details are logged server-side only) |
 
 - **Rate limiting:** only `POST /api/auth/login`. A successful login clears the `ip|email` counter; the per-IP counter expires after its 15-minute window. The per-IP ceiling is 100 failures per 15 minutes (raised from 30 — N9) so a shared office address is not blocked by colleague mistakes. `X-Forwarded-For` is ignored unless `TRUST_PROXY` is configured (required behind a reverse proxy).
-- **Owner protection (N1):** only a company owner may change or delete an owner account (password, email, role, active, employee link) or change an owner's login email/employee delete through the employee record; at least one active owner must always remain (400). **N2:** nobody may change their own employee link (400), except a sole active owner (R2); only a company owner may delete an HR/administrator login or an employee linked to one (R1); only a company owner may change the role or employee link of an HR/administrator account, grant `hr`/`admin` roles, or create HR/admin accounts (403). **N3:** only a company owner may change `status` or `exit_date` for an HR/administrator employee (403); the last active owner cannot be resigned through the employee record (400). **Q9 sole owner exception:** `isSoleActiveOwner` — exactly one active `is_owner` account — lets that owner review their own leave, edit/delete/process/mark-paid their own payslip, and change their own salary/statutory flags; with multiple active owners self-approval is 403. `/auth/login` and `/auth/me` users include `soleOwner` (boolean).
+- **Owner protection (N1):** only a company owner may change or delete an owner account (password, email, role, active, employee link) or change an owner's login email/employee delete through the employee record; at least one active owner must always remain (400). **Q10:** a working owner (active, first password changed, employment not ended) can only be deactivated, demoted, deleted, exited, or have their email or password changed by themselves (403 for other owners). An owner can give up their own status while another working owner exists. Accounts nobody has signed in to can still be removed. **N2:** nobody may change their own employee link (400), except a sole active owner (R2); only a company owner may delete an HR/administrator login or an employee linked to one (R1); only a company owner may change the role or employee link of an HR/administrator account, grant `hr`/`admin` roles, or create HR/admin accounts (403). **N3:** only a company owner may change `status` or `exit_date` for an HR/administrator employee (403); the last active owner cannot be resigned through the employee record (400). **Q9 sole owner exception:** `isSoleActiveOwner` — exactly one active `is_owner` account — lets that owner review their own leave, edit/delete/process/mark-paid their own payslip, and change their own salary/statutory flags; with multiple active owners self-approval is 403. `/auth/login` and `/auth/me` users include `soleOwner` (boolean).
 - **Forced password change:** while `mustChangePassword` is true, every authenticated endpoint except `GET /auth/me` and `POST /auth/change-password` returns 403.
 - **Session invalidation:** tokens carry a version (`tv`); a password change or admin reset increments `users.token_version`, so older tokens return 401.
 
@@ -71,14 +71,16 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | GET | `/leaves/balance` | Any (scoped) | Per-year leave balances for an employee |
 | POST | `/leaves` | Any (linked/manager) | Apply for leave (self or on behalf) |
 | PATCH | `/leaves/:id/review` | Manager | Approve/reject a pending request (never own unless sole active owner — Q9; HR/admin target requires company owner) |
-| PATCH | `/leaves/:id/cancel` | Owner or Manager | Cancel a pending request |
+| PATCH | `/leaves/:id/cancel` | Owner or Manager | Cancel a pending request, or (Manager) approved leave before it starts |
 | GET | `/payroll` | Manager | Monthly payroll register + totals + lock |
-| GET | `/payroll/mine` | Employee-linked | Own payslips |
+| GET | `/payroll/preview` | Manager | Payslips to generate and unmarked working days for a month |
+| GET | `/payroll/mine` | Employee-linked | Own Processed and Paid payslips |
 | POST | `/payroll/generate` | Manager | Generate missing draft payslips for a month |
 | POST | `/payroll/lock` | Manager | Lock a month |
 | POST | `/payroll/unlock` | Admin | Unlock a month |
 | POST | `/payroll/mark-paid` | Manager | Mark permitted Processed payslips Paid, skipping own/HR/admin ones and reporting `skipped` |
 | PATCH | `/payroll/:id` | Manager | Edit payslip breakdown/status/notes (not own; HR/admin payslips require company owner) |
+| POST | `/payroll/:id/recalculate` | Manager | Update a Draft/Processed payslip to current salary, dates, leave and attendance (same permissions as edit) |
 | DELETE | `/payroll/:id` | Manager | Delete a Draft payslip (not own; HR/admin payslips require company owner) |
 | GET | `/onboarding` | Manager | Onboarding workspace list |
 | GET | `/onboarding/mine` | Employee-linked | Own onboarding + tasks |
@@ -343,7 +345,9 @@ Body: `{ "status": "Approved" | "Rejected", "review_note": "..." }` (note ≤ 50
 
 ### `PATCH /leaves/:id/cancel`
 
-Owning employee or manager. Only Pending (409 otherwise). Response `{ item }` with status Cancelled. Audit.
+Response `{ item, warning }`. `warning` is null, or names paid/locked payslips that still contain the deduction. Approved leave: Manager only, before the start date (Q7); see business rules. `GET /leaves` items include `days_by_year`, e.g. `{ "2027": 9, "2028": 5 }` (Q8).
+
+Pending: owning employee or manager. Approved: see above. Other statuses 409. Audit.
 
 ---
 
@@ -366,6 +370,12 @@ Response:
 ```
 `lock` is `{ at, by }` when locked else `null`. `month` defaults to the current month; ordering is by department then name.
 
+Rows also have `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount` (null on payslips generated before they existed) and `stale`. `activeEmployees` counts people employed in the month; `missing` counts those without a payslip.
+
+### `GET /payroll/preview?month=YYYY-MM` — Manager
+
+`{ month, toGenerate, monthComplete, unmarked: [{ employee_id, name, employee_code, days }] }`.
+
 ### `GET /payroll/mine`
 
 Own payslips ordered by month descending → `{ items }` (empty when unlinked).
@@ -373,7 +383,7 @@ Own payslips ordered by month descending → `{ items }` (empty when unlinked).
 ### `POST /payroll/generate` — Manager
 
 Body: `{ "month": "2026-12" }`. 409 if the month is locked.
-Creates Draft rows (`INSERT OR IGNORE`) for active (non-resigned) employees with `joining_date <= month end`: `allowances = round(10% of basic)`, statutory defaults from the employee's PF/ESI/PT flags, `bonus = arrears = tds = other = 0`, `deductions = pf + esi + pt`, `net = basic + allowances - deductions`.
+Creates Draft rows (`INSERT OR IGNORE`) for everyone employed in the month, with `basic` reduced for part months and unpaid days (Q3, Q4): `allowances = round(10% of basic)`, statutory defaults from the employee's PF/ESI/PT flags, `bonus = arrears = tds = other = 0`, `deductions = pf + esi + pt`, `net = basic + allowances - deductions`.
 Response: `{ month, created, skipped, message }`. Audit + no per-employee notification on generation.
 
 ### `PATCH /payroll/:id` — Manager
@@ -383,6 +393,10 @@ Blocks: 409 if month locked; 409 if the row is already Paid; 400 if resulting ne
 Recalculates `deductions` (sum of five deduction columns) and `net_pay = basic + allowances + bonus + arrears - deductions`; sets `processed_at` when leaving Draft; sets `payment_date = today` when Paid.
 Side effects: audit "updated payslip" (status change or amounts adjusted); notify employee user when status changes to Processed or Paid.
 Response: `{ item }`.
+
+### `POST /payroll/:id/recalculate` — Manager
+
+No body. Response `{ item }`. 409 when Paid, locked, or the person was not employed that month; 400 when net pay would be negative; 403 as for PATCH.
 
 ### `DELETE /payroll/:id` — Manager
 
@@ -495,7 +509,7 @@ Returns one of two payloads depending on the caller's role.
 
 | Method | Path | Body | Response / guards |
 |---|---|---|---|
-| GET | `/users` | — | `{ users: [{ id, name, email, role, employee_id, active, must_change_password, is_owner, created_at, first_name, last_name, employee_code }] }` |
+| GET | `/users` | — | `{ users: [{ id, name, email, role, employee_id, active, must_change_password, is_owner, created_at, first_name, last_name, employee_code, protected_owner }] }` (`protected_owner`: another working owner, Q10) |
 | POST | `/users` | `{ name, email, password, role, employee_id?, is_owner? }` | 201 `{ user }`; password ≥ 10; unique email; employee must exist and not already be linked; sets `must_change_password = 1`; **N2:** only a company owner may grant `hr`/`admin` roles (403); `is_owner: true` allowed only for admin role and only when the caller is a company owner (403 otherwise, 400 non-admin role) |
 | PATCH | `/users/:id` | any of `{ name, email, role, active, employee_id, password, is_owner }` | `{ user }`; password (if non-empty) ≥ 10 resets hash, sets `must_change_password = 1`, and increments `token_version` (older sessions 401); **N1:** only a company owner may change a company owner's account (403), and at least one active owner must remain (400); **N2:** nobody may change their own employee link (400), only a company owner may change the role or employee link of an HR/administrator account or grant `hr`/`admin` (403); `is_owner` changes are owner-only (403); only admins can be owners (400); self-guards: cannot set own `active = 0`, own non-admin role, or remove own owner status; unique email & employee link; audit |
 | DELETE | `/users/:id` | — | `{ message }`; not self; 404 if missing; **N1:** only a company owner may delete a company owner's account (403), last active owner cannot be removed (400); audit |

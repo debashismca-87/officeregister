@@ -54,8 +54,31 @@ export function publicUser(user) {
  */
 export function isSoleActiveOwner(user) {
   if (!user?.isOwner) return false;
-  const row = db.prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1').get();
-  return Number(row.c) === 1;
+  return !hasOtherActiveOwner(user.id);
+}
+
+/**
+ * Owners who can act right now: account active, first password already changed, and employment not
+ * ended. A mistyped or never-used owner account therefore does not count and can still be removed.
+ */
+function workingOwnerIds() {
+  return db
+    .prepare('SELECT id, employee_id FROM users WHERE is_owner = 1 AND active = 1 AND must_change_password = 0')
+    .all()
+    .filter((owner) => getEmploymentAccess(owner.employee_id).state === 'active')
+    .map((owner) => owner.id);
+}
+
+export function hasOtherActiveOwner(userId) {
+  return workingOwnerIds().some((id) => id !== userId);
+}
+
+/**
+ * Q10: a working owner can only be changed by themselves, so one owner cannot remove the other and
+ * then approve their own pay.
+ */
+export function isProtectedOwner(userId, caller) {
+  return userId !== caller.id && workingOwnerIds().includes(userId);
 }
 
 export function authRequired(req, res, next) {

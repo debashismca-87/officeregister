@@ -175,7 +175,7 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 
 ### Payroll generation → payment → lock
 
-1. `POST /api/payroll/generate` validates month, checks lock, loads active employees joined by month end, computes allowances (10%) and statutory defaults per employee flags (PF, ESI, PT) with `statutoryDefaults`, inserts with `INSERT OR IGNORE` (idempotent) as `Draft`, audits.
+1. `POST /api/payroll/generate` validates month, checks lock, works out days paid for everyone employed in the month (`server/payroll-utils.mjs`), computes allowances (10%) and statutory defaults per employee flags (PF, ESI, PT) with `statutoryDefaults`, inserts with `INSERT OR IGNORE` (idempotent) as `Draft`, audits.
 2. `PATCH /api/payroll/:id` validates non-negative breakdown fields, recomputes total deductions and net (basic + allowances + bonus + arrears − deductions, must be ≥ 0), enforces forward-only status transitions, sets `processed_at`/`payment_date`, blocks paid rows and locked months, audits, and notifies the employee when status changes to Processed/Paid.
 3. `POST /api/payroll/mark-paid` (admin/HR, unlocked) promotes all `Processed` rows to `Paid` with today's `payment_date`, notifies each linked employee, audits.
 4. `POST /api/payroll/lock` (admin/HR) and `POST /api/payroll/unlock` (admin only) toggle `payroll_locks` and audit; handlers for generate/edit/delete/mark-paid consult `payroll_locks`.

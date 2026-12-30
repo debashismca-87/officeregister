@@ -172,6 +172,8 @@ export default function Users() {
 function UserFormModal({ user, users, employees, currentUserId, currentUser, onClose, onSaved }) {
   const isEdit = Boolean(user);
   const isSelf = isEdit && user.id === currentUserId;
+  // Q10: only another working owner can change their own sign-in, role and status.
+  const isProtected = isEdit && Boolean(user.protected_owner);
 
   const [form, setForm] = useState({
     name: user?.name || '',
@@ -249,6 +251,11 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
     >
       <form id="user-form" className="modal-form" onSubmit={submit}>
         {error ? <Alert>{error}</Alert> : null}
+        {isProtected ? (
+          <Alert tone="info">
+            Another company owner's email, password, role and status can only be changed by that owner.
+          </Alert>
+        ) : null}
 
         <div className="form-grid">
           <Field label="Name" htmlFor="user-name">
@@ -268,6 +275,7 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
               type="email"
               value={form.email}
               onChange={update('email')}
+              disabled={isProtected}
               required
             />
           </Field>
@@ -287,6 +295,7 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
               autoComplete="new-password"
               value={form.password}
               onChange={update('password')}
+              disabled={isProtected}
               required={!isEdit}
               minLength={form.password || !isEdit ? 10 : undefined}
             />
@@ -297,7 +306,7 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
               className="input"
               value={form.role}
               onChange={update('role')}
-              disabled={isSelf}
+              disabled={isSelf || isProtected}
             >
               <option value="employee">Employee</option>
               <option value="hr">HR</option>
@@ -333,14 +342,16 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
               id="user-owner"
               type="checkbox"
               checked={form.is_owner}
-              disabled={isSelf}
+              disabled={isProtected || (isSelf && currentUser.soleOwner)}
               onChange={(event) => setForm((prev) => ({ ...prev, is_owner: event.target.checked }))}
             />
             <span>
               <strong>Company owner</strong>
               <span className="field-hint block">
                 {isSelf
-                  ? 'You cannot remove your own owner status.'
+                  ? currentUser.soleOwner
+                    ? 'You are the only active owner, so you cannot give up owner status.'
+                    : 'Clear this to give up owner status. Only another owner can give it back.'
                   : 'Company owners approve leave and pay changes for HR and administrators and can manage other owners.'}
               </span>
             </span>
@@ -353,7 +364,7 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
               id="user-active"
               type="checkbox"
               checked={form.active}
-              disabled={isSelf}
+              disabled={isSelf || isProtected}
               onChange={(event) => setForm((prev) => ({ ...prev, active: event.target.checked }))}
             />
             <span>

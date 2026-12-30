@@ -119,6 +119,8 @@ try {
   const full = await add({ monthly_salary: 31000 });
   const joiner = await add({ monthly_salary: 31000, joining_date: `${month}-28` });
   const aboveEsi = await add({ monthly_salary: 31000, joining_date: `${month}-28`, esi_enabled: true });
+  const esiStaff = await add({ monthly_salary: 17500, esi_enabled: true });
+  const midEarner = await add({ monthly_salary: 40000 });
   const later = await add({ monthly_salary: 31000, joining_date: `${monthAt(3)}-01` });
   const leaver = await add({ monthly_salary: 31000 });
   await call('PUT', `/employees/${leaver.id}`, hr, { ...leaver, status: 'Resigned', exit_date: `${month}-10` });
@@ -148,6 +150,18 @@ try {
     slip(joiner)
   );
   check('a part month does not bring someone above the ESI limit into ESI', slip(aboveEsi)?.esi === 0, slip(aboveEsi));
+  check('Q5 ESI is rounded up to the next rupee', slip(esiStaff)?.esi === 145, slip(esiStaff));
+  check('Q5 no professional tax up to 20,000 gross', slip(esiStaff)?.professional_tax === 0, slip(esiStaff));
+  check('Q5 professional tax follows the slab', slip(midEarner)?.professional_tax === 140, slip(midEarner));
+  check(
+    'Q5 professional tax uses the reduced pay of a part month',
+    slip(joiner)?.professional_tax === 0 && slip(full)?.professional_tax === 140,
+    [slip(joiner)?.professional_tax, slip(full)?.professional_tax]
+  );
+  await call('PATCH', `/payroll/${slip(midEarner)?.id}`, hr, { bonus: 60000 });
+  await call('POST', `/payroll/${slip(midEarner)?.id}/recalculate`, hr);
+  rows = (await call('GET', `/payroll?month=${month}`, owner)).data.rows;
+  check('Q5 recalculating includes the bonus in professional tax', slip(midEarner)?.professional_tax === 208, slip(midEarner));
   check('Q3 someone joining after the month gets no payslip', !slip(later));
   check(
     '3.3 leaver gets a final part-month payslip',

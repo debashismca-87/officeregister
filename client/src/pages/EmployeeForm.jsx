@@ -455,7 +455,7 @@ export default function EmployeeForm({ mode }) {
                       onChange={toggleFlag('esi_enabled')}
                       disabled={payLocked}
                     />
-                    <span>ESI (0.75% when gross ≤ ₹21,000)</span>
+                    <span>ESI (0.75%, monthly gross up to ₹21,000)</span>
                   </label>
                   <label className="check-inline-item" htmlFor="pt_enabled">
                     <input
@@ -465,7 +465,7 @@ export default function EmployeeForm({ mode }) {
                       onChange={toggleFlag('pt_enabled')}
                       disabled={payLocked}
                     />
-                    <span>Professional tax (₹200 when gross ≥ ₹15,000)</span>
+                    <span>Professional tax (West Bengal slab, up to ₹208)</span>
                   </label>
                 </div>
                 <p className="field-hint">

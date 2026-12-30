@@ -9,6 +9,7 @@ import {
 } from './util.mjs';
 import { isWorkingDay, workingDaysInRange } from './calendar.mjs';
 import { ONBOARDING_TEMPLATE } from './onboarding-utils.mjs';
+import { professionalTax, providentFund } from './statutory.mjs';
 
 const DEPARTMENTS = [
   { name: 'Engineering', code: 'ENG', description: 'Software development, infrastructure and technical operations' },
@@ -433,8 +434,8 @@ export function seedAll(db) {
         const basic = emp.monthly_salary;
         const allowances = Math.round(basic * 0.1);
         const gross = basic + allowances;
-        const pf = emp.pf_enabled ? Math.min(Math.round(Math.min(basic, 15000) * 0.12), 1800) : 0;
-        const pt = emp.pt_enabled && gross >= 15000 ? 200 : 0;
+        const pf = emp.pf_enabled ? providentFund(basic) : 0;
+        const pt = emp.pt_enabled ? professionalTax(gross, month) : 0;
         const deductions = pf + pt;
         const net = round2(gross - deductions);
         insertPayroll.run(emp.id, month, basic, allowances, pf, pt, deductions, net, `${end} 16:30:00`, end);

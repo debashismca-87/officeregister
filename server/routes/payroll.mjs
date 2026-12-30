@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
 import { isPayslipStale, payrollForMonth } from '../payroll-utils.mjs';
+import { employeeEsi, professionalTax, providentFund } from '../statutory.mjs';
 import {
   isMonthStr,
   monthBounds,
@@ -18,7 +19,6 @@ const router = Router();
 router.use(authRequired);
 
 const STATUS_RANK = { Draft: 0, Processed: 1, Paid: 2 };
-const PF_WAGE_CAP = 15000;
 
 function getLock(month) {
   return db.prepare('SELECT * FROM payroll_locks WHERE month = ?').get(month) ?? null;
@@ -56,25 +56,23 @@ function canChangePayslip(req, res, employeeId, action = 'edit') {
   return true;
 }
 
-/**
- * ESI eligibility uses the full monthly gross (`fullGross`), so a part month or unpaid days do not
- * bring someone above the limit into ESI. The rates themselves are unconfirmed (Q5).
- */
-export function statutoryDefaults(employee, basic, allowances = 0, bonus = 0, fullGross = basic + allowances + bonus) {
-  const gross = basic + allowances + bonus;
-  const pf = employee.pf_enabled
-    ? Math.min(Math.round(Math.min(basic, PF_WAGE_CAP) * 0.12), Math.round(PF_WAGE_CAP * 0.12))
-    : 0;
-  const esi = employee.esi_enabled && fullGross <= 21000 ? Math.round(gross * 0.0075) : 0;
-  const pt = employee.pt_enabled && gross >= 15000 ? 200 : 0;
-  return { pf, esi, pt };
-}
-
-/** Default amounts for a payslip, from its calculated basic pay. */
-function defaultAmounts(pay) {
-  const allowances = Math.round(pay.basic_salary * 0.1);
-  const fullGross = pay.monthly_salary + Math.round(pay.monthly_salary * 0.1);
-  return { allowances, ...statutoryDefaults(pay.employee, pay.basic_salary, allowances, 0, fullGross) };
+/** Default amounts for a payslip, from its calculated basic pay. A bonus counts for professional tax only. */
+function defaultAmounts(pay, month, bonus = 0) {
+  const { employee, basic_salary: basic, monthly_salary: salary } = pay;
+  const allowances = Math.round(basic * 0.1);
+  const gross = basic + allowances;
+  return {
+    allowances,
+    pf: employee.pf_enabled ? providentFund(basic) : 0,
+    esi: employee.esi_enabled
+      ? employeeEsi({
+          gross,
+          fullGross: salary + Math.round(salary * 0.1),
+          paidDays: pay.employed_days - pay.unpaid_days
+        })
+      : 0,
+    pt: employee.pt_enabled ? professionalTax(gross + bonus, month) : 0
+  };
 }
 
 router.get('/', requireRole('admin', 'hr'), (req, res) => {
@@ -195,7 +193,7 @@ router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
   try {
     for (const pay of employees) {
       const basic = pay.basic_salary;
-      const { allowances, pf, esi, pt } = defaultAmounts(pay);
+      const { allowances, pf, esi, pt } = defaultAmounts(pay, month);
       const deductions = round2(pf + esi + pt);
       const net = round2(basic + allowances - deductions);
       const result = insert.run(
@@ -460,7 +458,7 @@ router.post('/:id/recalculate', requireRole('admin', 'hr'), (req, res) => {
     return res.status(409).json({ error: `This employee was not employed in ${row.month}, so there is nothing to pay.` });
   }
 
-  const { allowances, pf, esi, pt } = defaultAmounts(pay);
+  const { allowances, pf, esi, pt } = defaultAmounts(pay, row.month, Number(row.bonus));
   const deductions = round2(pf + esi + pt + Number(row.tds) + Number(row.other_deductions));
   const net = round2(pay.basic_salary + allowances + Number(row.bonus) + Number(row.arrears) - deductions);
   if (net < 0) {

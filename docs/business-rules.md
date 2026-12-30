@@ -95,7 +95,7 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
 - Unpaid days, on working days only: approved Unpaid leave (half day = 0.5) and days marked Absent. A later attendance correction wins over the leave. A Half Day mark without unpaid leave is not deducted.
 - Unmarked past working days are **not** deducted. `GET /payroll/preview` lists them and the Generate dialog shows them.
 - Draft and Processed payslips are flagged `stale` when salary, dates, leave or attendance change later. `POST /payroll/:id/recalculate` updates them: allowances, PF, ESI and professional tax return to defaults; bonus, arrears, TDS, other deductions and notes stay. Paid payslips never change and are not flagged.
-- Allowances, PF and professional tax use the reduced basic. The ESI limit is checked against the full monthly gross. Rates and these bases still need the accountant (Q5).
+- Allowances, PF and professional tax use the reduced basic. The ESI limit is checked against the full monthly gross. Rates are in `server/statutory.mjs` (Q5).
 
 ### Generation (`POST /payroll/generate`)
 
@@ -106,8 +106,10 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
   - `allowances = round(basic × 0.10)`
   - `bonus = 0`, `arrears = 0`, `tds = 0`, `other_deductions = 0`
   - `pf` = if `pf_enabled`: `min(round(min(basic, 15000) × 0.12), 1800)` else 0
-  - `esi` = if `esi_enabled` and full-month gross `<= 21000`: `round(gross × 0.0075)` else 0, where `gross = basic + allowances + bonus`
-  - `professional_tax` = if `pt_enabled` and `gross >= 15000`: `200` else 0
+  - `esi` = if `esi_enabled` and full-month gross `<= 21000`: 0.75% of `basic + allowances` earned, rounded **up** to the next rupee; else 0. Also 0 when the average is ₹176 a day or less. Bonus is not counted
+  - `professional_tax` = if `pt_enabled`: the West Bengal slab for `basic + allowances + bonus`. From October 2026: up to 20,000 nil; 30,000 → 100; 50,000 → 140; 1,00,000 → 170; above → 208. Earlier months: 10,000 nil; 15,000 → 110; 25,000 → 130; 40,000 → 150; above → 200
+  - Editing a bonus does not change professional tax automatically; HR checks the slab
+  - Entered by hand: ESI for persons with disabilities (limit 25,000), and ESI that continues to the end of a contribution period after a raise. Employer shares are not calculated
   - `deductions = pf + esi + professional_tax`
   - `net_pay = basic + allowances + bonus + arrears − deductions`
   - `status = 'Draft'`
@@ -252,9 +254,9 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 | Leave entitlements | Casual 12, Sick 10, Earned 15, Comp Off/Unpaid uncapped | util.mjs |
 | Late threshold | `09:45` | util.mjs |
 | Overtime threshold | `18:30` | util.mjs |
-| PF | 12% of min(basic, 15000), capped at 1800 | payroll.mjs |
-| ESI | 0.75% of gross when enabled and full-month gross ≤ 21000 | payroll.mjs |
-| Professional tax | 200 when enabled and gross ≥ 15000 | payroll.mjs |
+| PF | 12% of min(basic, 15000), capped at 1800 (limit under review, see 3.4) | statutory.mjs |
+| ESI | 0.75% of earned gross, rounded up, when enabled and full-month gross ≤ 21000 | statutory.mjs |
+| Professional tax | West Bengal slab on the month's gross, by month | statutory.mjs |
 | Payroll gross | basic + allowances + bonus (+ arrears for net) | payroll.mjs |
 | Payroll net | basic + allowances + bonus + arrears − (pf + esi + pt + tds + other) | payroll.mjs |
 | Status order | Draft(0) < Processed(1) < Paid(2), forward only | payroll.mjs |

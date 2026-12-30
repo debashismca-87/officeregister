@@ -15,7 +15,7 @@ Line numbers are from the review date and will move as you edit.
 
 ## Third review: 30 December 2026, 20:17 (commit eec7efc)
 
-**After the fixes (same evening):** R1 to R5, 3.1, 3.2, 3.3, 3.5, 3.6 and 4.1 to 4.7 are fixed with tests. Still open: 3.4 (Q5, the accountant), 4.8, and the rest of 5.2 to 5.4. `npm test` runs 373 checks and `npm run test:ui` 42; all pass.
+**After the fixes (same evening):** R1 to R5, 3.1 to 3.3, 3.5, 3.6 and 4.1 to 4.7 are fixed with tests, and 3.4 except the PF limit. Still open: the PF limit (Q11), 4.8, and the rest of 5.2 to 5.4. `npm test` runs 402 checks and `npm run test:ui` 42; all pass.
 
 **Result at review:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
 
@@ -74,7 +74,7 @@ Line numbers are from the review date and will move as you edit.
 | 2.6 | Fixed (including N9 login-limit side effect) |
 | N7 Existing demo passwords | Fixed — fresh production DB, demo DB archived |
 | N8 Mark paid + Q9 | Fixed — skip-and-report implemented; Q9 answered and implemented |
-| 3.1 to 3.6 | Fixed, except 3.4 (waiting for Q5) |
+| 3.1 to 3.6 | Fixed, except the PF limit in 3.4 (Q11) |
 | 4.1 to 4.8 | 4.1 to 4.7 fixed; 4.8 open |
 | 5.1 Date-dependent tests | Fixed — all test dates derive from the current clock; suite passes on the simulated dates above |
 | 5.2 Browser tests | Partly done: paging, login page, delete dialog, alumni payroll (N6) and Profile documents (N9); not in CI |
@@ -286,7 +286,9 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
   - ESI is rounded to the nearest rupee, and eligibility is judged on gross including bonus. Confirm both.
   - Editing allowances or bonus does not recalculate ESI or professional tax. Confirm whether it should.
 - **Fix:** keep rates and slabs in one configuration with effective dates, so past months are not recalculated with new rates.
-- **Status:** Open. Waiting for Q5; rates and limits are unchanged. Also confirm which amount PF, ESI and professional tax use for a reduced month.
+- **Status:** Professional tax and ESI fixed (Q5) in `server/statutory.mjs`. **Open: Q11, the PF wage limit.**
+- **Checked on 30 December 2026:** ESIC's site confirms 0.75% and the ₹176 rule. The October 2026 slab (Notification 1607-F.T.) was confirmed only on compliance sites, not in the gazette itself.
+- **Entered by hand:** ESI for persons with disabilities (limit 25,000), and ESI that continues to the end of a contribution period after a raise.
 
 ### 3.5 CSV import silently turns PF and professional tax off
 
@@ -417,12 +419,13 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 | Q2 | When does a resigned person lose access? | **Answered:** access ends after the exit date (immediately if no exit date is set), but former staff keep **1 month** of access to payslips and other formalities (read-only window for own payslips, own documents/downloads, own profile, password change), then no access. |
 | Q3 | How is a part month's salary calculated? | **Answered (common Indian corporate practice, which the owner delegated):** calendar days. Salary × calendar days employed ÷ calendar days in the month, counting the joining and exit dates. Example: 31,000 joining on 28 December = 31,000 × 4 ÷ 31 = 4,000. |
 | Q4 | Which days reduce pay? | **Answered (same delegation):** approved Unpaid leave and days marked Absent reduce pay by salary ÷ calendar days in the month; an unpaid half day counts as 0.5. Paid leave, weekends and holidays never reduce pay. Unmarked days are not deducted, but HR gets a warning before generating payroll. |
-| Q5 | What are the correct professional tax and ESI rules? | Ask the accountant |
+| Q5 | What are the correct professional tax and ESI rules? | **Answered:** West Bengal slab from 1 October 2026 (nil to 20,000; 100; 140; 170; 208). ESI 0.75% rounded up, limit 21,000 on the full monthly wage without bonus. All three deductions use the pay actually earned that month. |
 | Q6 | Should staff see Draft payslips? | **Answered:** no. Staff see only Processed and Paid payslips. |
 | Q7 | Who can cancel approved leave? | **Answered:** HR or admin, before the leave starts; the balance is restored. Cancelling approved HR/admin leave needs an owner, matching the approval rule. Staff cannot cancel approved leave themselves. |
 | Q8 | Should year-end leave be split between years? | **Answered:** yes. Each day counts against the balance of the calendar year it falls in. |
 | Q9 | Who approves the owner's own leave and pay if there is only one owner? | **Answered:** the single active owner approves their own leave and pay (self-review, edit/delete/process/mark-paid own payslip, own salary/statutory flags) while they are the only active owner; if another active owner exists, self-approval stays blocked. Implemented with `isSoleActiveOwner` and the `soleOwner` session field. |
 | Q10 | May one owner deactivate another owner, which allows self-approval? | **Answered:** no. An owner cannot deactivate, demote or delete another owner; an owner gives up owner status themselves. The last active owner still cannot step down. |
+| Q11 | Should PF use the new wage limit? The portal uses 15,000 (at most 1,800 a month). S.O. 5109(E) reportedly raised it to 25,000 (at most 3,000) from 17 September 2026. | Confirm with the accountant, then change `PF_WAGE_CAP` by month. The employer share rises too. |
 
 ## What to keep
 

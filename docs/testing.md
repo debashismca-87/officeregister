@@ -6,7 +6,9 @@
 
 ## Owner-decision suite
 
-**File:** `tests/owner-decisions.test.mjs` · **Run:** part of `npm test` · **Checks:** 47. Own server (:4995) and scratch database. Covers Q3, Q4, Q6, Q7, Q8 and Q10.
+**File:** `tests/owner-decisions.test.mjs` · **Run:** part of `npm test` · **Checks:** 52. Own server (:4995) and scratch database. Covers Q3 to Q8 and Q10.
+
+`tests/statutory.test.mjs` (24 checks, no server) covers the professional tax slab edges, the October 2026 change, and ESI rounding and limits (Q5).
 
 ## Automated API integration suite
 
@@ -87,7 +89,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (373 API checks; date-independent via clock-relative test data)
+5. `npm test` (402 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 

@@ -836,19 +836,21 @@ try {
   const priyaSlip = afterGen.data.rows.find((r) => r.employee_code === 'EMP-0001');
   // The demo data can mark random absences this month, and those reduce basic pay (Q4).
   const priyaBasic = Math.round((92000 * (priyaSlip.employed_days - priyaSlip.unpaid_days)) / priyaSlip.month_days);
+  // 101,200 gross in a full month; under 1,00,000 if she has an absence.
+  const priyaTax = priyaBasic + Math.round(priyaBasic * 0.1) > 100000 ? 208 : 170;
   check(
     'statutory defaults applied (PF cap, PT, net)',
     priyaSlip.basic_salary === priyaBasic &&
       priyaSlip.allowances === Math.round(priyaBasic * 0.1) &&
       priyaSlip.pf === 1800 &&
-      priyaSlip.professional_tax === 200 &&
+      priyaSlip.professional_tax === priyaTax &&
       priyaSlip.esi === 0 &&
-      priyaSlip.deductions === 2000 &&
-      priyaSlip.net_pay === priyaBasic + priyaSlip.allowances - 2000,
+      priyaSlip.deductions === 1800 + priyaTax &&
+      priyaSlip.net_pay === priyaBasic + priyaSlip.allowances - 1800 - priyaTax,
     JSON.stringify(priyaSlip)
   );
   const contractSlip = afterGen.data.rows.find((r) => r.employee_code === 'EMP-0019');
-  check('contract employee has PF disabled', contractSlip && contractSlip.pf === 0 && contractSlip.professional_tax === 200, JSON.stringify(contractSlip));
+  check('contract employee has PF disabled', contractSlip && contractSlip.pf === 0 && contractSlip.professional_tax > 0, JSON.stringify(contractSlip));
 
   const firstSlip = afterGen.data.rows.find((r) => r.status === 'Draft');
   const updatedSlip = await call('PATCH', `/payroll/${firstSlip.id}`, {

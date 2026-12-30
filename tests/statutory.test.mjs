@@ -1,5 +1,5 @@
 // Statutory amounts from the accountant (Q5): slab edges, rounding, limits and the October 2026 change.
-import { employeeEsi, professionalTax } from '../server/statutory.mjs';
+import { employeeEsi, professionalTax, providentFund } from '../server/statutory.mjs';
 
 let checks = 0;
 let failures = 0;
@@ -23,6 +23,13 @@ for (const [gross, tax] of [
   [10000, 0], [10001, 110], [15001, 130], [25000, 130], [25001, 150], [40000, 150], [40001, 200]
 ]) {
   same(`professional tax on ${gross} in September 2026`, professionalTax(gross, '2026-09'), tax);
+}
+
+for (const [basic, month, pf] of [
+  [10000, '2026-10', 1200], [20000, '2026-10', 2400], [25000, '2026-10', 3000], [60000, '2027-01', 3000],
+  [10000, '2026-09', 1200], [20000, '2026-09', 1800], [60000, '2026-08', 1800]
+]) {
+  same(`PF on ${basic} basic in ${month}`, providentFund(basic, month), pf);
 }
 
 const esi = (gross, fullGross = gross, paidDays = 30) => employeeEsi({ gross, fullGross, paidDays });

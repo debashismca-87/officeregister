@@ -361,7 +361,7 @@ Response:
 ```json
 {
   "month": "2026-12",
-  "rows": [ { "id": 36, "employee_id": 20, "month": "2026-12", "basic_salary": 25000, "allowances": 2500, "bonus": 0, "arrears": 0, "pf": 1800, "esi": 0, "professional_tax": 200, "tds": 0, "other_deductions": 0, "deductions": 2000, "net_pay": 25500, "status": "Draft", "notes": "", "processed_at": null, "payment_date": null, "first_name": "Ishita", "last_name": "Kar", "employee_code": "EMP-0020", "designation": "...", "photo": null, "department_name": "Customer Support", "department_code": "CS" } ],
+  "rows": [ { "id": 36, "employee_id": 20, "month": "2026-12", "basic_salary": 25000, "allowances": 2500, "bonus": 0, "arrears": 0, "pf": 3000, "esi": 0, "professional_tax": 100, "tds": 0, "other_deductions": 0, "deductions": 3100, "net_pay": 24400, "status": "Draft", "notes": "", "processed_at": null, "payment_date": null, "first_name": "Ishita", "last_name": "Kar", "employee_code": "EMP-0020", "designation": "...", "photo": null, "department_name": "Customer Support", "department_code": "CS" } ],
   "totals": { "basic": 0, "allowances": 0, "bonus": 0, "arrears": 0, "pf": 0, "esi": 0, "professional_tax": 0, "tds": 0, "other_deductions": 0, "deductions": 0, "net": 0, "paid": 0, "processed": 0, "draft": 0 },
   "activeEmployees": 19,
   "locked": false,

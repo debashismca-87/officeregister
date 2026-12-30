@@ -434,7 +434,7 @@ export function seedAll(db) {
         const basic = emp.monthly_salary;
         const allowances = Math.round(basic * 0.1);
         const gross = basic + allowances;
-        const pf = emp.pf_enabled ? providentFund(basic) : 0;
+        const pf = emp.pf_enabled ? providentFund(basic, month) : 0;
         const pt = emp.pt_enabled ? professionalTax(gross, month) : 0;
         const deductions = pf + pt;
         const net = round2(gross - deductions);

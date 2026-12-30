@@ -445,7 +445,7 @@ export default function EmployeeForm({ mode }) {
                       onChange={toggleFlag('pf_enabled')}
                       disabled={payLocked}
                     />
-                    <span>Provident Fund (PF 12%, cap ₹1,800)</span>
+                    <span>Provident Fund (PF 12%, up to ₹3,000)</span>
                   </label>
                   <label className="check-inline-item" htmlFor="esi_enabled">
                     <input

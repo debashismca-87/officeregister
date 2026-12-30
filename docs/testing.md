@@ -8,7 +8,7 @@
 
 **File:** `tests/owner-decisions.test.mjs` · **Run:** part of `npm test` · **Checks:** 52. Own server (:4995) and scratch database. Covers Q3 to Q8 and Q10.
 
-`tests/statutory.test.mjs` (24 checks, no server) covers the professional tax slab edges, the October 2026 change, and ESI rounding and limits (Q5).
+`tests/statutory.test.mjs` (31 checks, no server) covers the PF limit (Q11), the professional tax slab edges, the October 2026 change, and ESI rounding and limits (Q5).
 
 ## Automated API integration suite
 
@@ -47,7 +47,7 @@ Your real database (`server/data/officeregister.db`) is **never touched** by the
 | Documents | upload (metadata), list, own download content + Content-Disposition, other employee 403, MIME whitelist 400, delete |
 | Attendance | month list enriched with `late`/`overtime_minutes`, employee self-scope, summary late/OT fields, today, check-in/late field, double check-in 409, check-out, mark computes late + 40 min overtime, status validation |
 | Leave | seeded count and Comp Off presence, balances include Comp Off (null entitlement), holiday-aware counting (2 days for Mon–Wed spanning Republic Day), half-day on holiday rejected, half-day 0.5 days, approval marks `Half Day` attendance, Comp Off apply/cancel, approval marks working days only (skips holiday date), overlap 409, employee cannot review, cannot cancel approved, HR applies on behalf + cancels, notifications created, mark read / read all |
-| Payroll | empty current month, lock → generate 409, HR unlock 403, admin unlock, generate for all active, idempotent second run, statutory defaults (Priya: PF 1800 capped, PT 200, net 99200), Contract employee PF 0, edit breakdown + Processed (bonus/arrears/tds), bulk mark-paid, paid row lock, backwards status 409, delete paid 409, delete draft, employee payslips include breakdown, employee notified |
+| Payroll | empty current month, lock → generate 409, HR unlock 403, admin unlock, generate for all active, idempotent second run, statutory defaults (Priya: PF 3000 capped, PT by slab), Contract employee PF 0, edit breakdown + Processed (bonus/arrears/tds), bulk mark-paid, paid row lock, backwards status 409, delete paid 409, delete draft, employee payslips include breakdown, employee notified |
 | Users | list admin, HR 403, create sets must-change, deactivate, password reset sets must-change, delete, change-password clears must-change; owner flag: seeded admin is owner, login exposes `isOwner`, only owner can create/grant owner, owner cannot remove own owner status |
 | Audit | records created employee / generated payroll / approved leave / locked payroll / uploaded document; entity filter; employee 403 |
 | Secrets & startup (review 1.2, 1.3) | server refuses to start without `JWT_SECRET` (exit code + message); seed CLI still runs without the secret; forged token signed with old default secret gets 401; production bundle scan contains no demo credentials; production start on empty DB creates no known-password accounts; `create-admin` creates first admin (without secret), generated admin signs in as active admin, second admin without `--force` refused |
@@ -89,7 +89,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (402 API checks; date-independent via clock-relative test data)
+5. `npm test` (409 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -158,7 +158,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 - [ ] Departments: add/edit; delete disabled with count; admin delete blocked via API on populated department.
 - [ ] Attendance: month navigation; today column highlighted; weekend shading; future cells disabled; cell modal saves/corrects/clears; tooltip shows late/OT when applicable.
 - [ ] Leave: status tabs + counts; `?status=Pending` opens that tab; review modal approve (attendance becomes Leave/Half Day on working days; employee notified) and reject; on-behalf modal has Employee select; team calendar shows chips, holidays, today ring, legend.
-- [ ] Payroll: empty state → Generate modal → generated table with statutory defaults (Ishita/any employee: PF 1800, PT 200; Contract employee PF 0, PT 200); edit modal live net; status Processed; Mark paid (N) confirm; locked state shows banner and disables actions; admin unlock; Export CSV downloads; paid row opens read-only with Print.
+- [ ] Payroll: empty state → Generate modal → generated table with statutory defaults (Ishita/any employee: PF 12% of basic up to 3,000, PT by slab; Contract employee PF 0); edit modal live net; status Processed; Mark paid (N) confirm; locked state shows banner and disables actions; admin unlock; Export CSV downloads; paid row opens read-only with Print.
 - [ ] Reports: all 5 tabs render; Attendance shows Late/Overtime/Attendance %; Payroll shows cost by department + register totals; Activity shows entries and entity filter; Export CSV works on each.
 - [ ] Portal users: add (must-change set), edit/deactivate, reset password sets Temp password badge, self-guard disables own role/active.
 - [ ] Notifications: bell opens panel; mark one read decreases badge; mark all read clears it; clicking a notification with a link navigates.

@@ -63,7 +63,7 @@ function defaultAmounts(pay, month, bonus = 0) {
   const gross = basic + allowances;
   return {
     allowances,
-    pf: employee.pf_enabled ? providentFund(basic) : 0,
+    pf: employee.pf_enabled ? providentFund(basic, month) : 0,
     esi: employee.esi_enabled
       ? employeeEsi({
           gross,

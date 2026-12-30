@@ -15,7 +15,7 @@ Line numbers are from the review date and will move as you edit.
 
 ## Third review: 30 December 2026, 20:17 (commit eec7efc)
 
-**After the fixes (same evening):** R1 to R5, 3.1 to 3.3, 3.5, 3.6 and 4.1 to 4.7 are fixed with tests, and 3.4 except the PF limit. Still open: the PF limit (Q11), 4.8, and the rest of 5.2 to 5.4. `npm test` runs 402 checks and `npm run test:ui` 42; all pass.
+**After the fixes (same evening):** R1 to R5, 3.1 to 3.3, 3.5, 3.6 3.4 and 4.1 to 4.7 are fixed with tests. Still open: 4.8, and the rest of 5.2 to 5.4. `npm test` runs 409 checks and `npm run test:ui` 42; all pass.
 
 **Result at review:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
 
@@ -74,7 +74,7 @@ Line numbers are from the review date and will move as you edit.
 | 2.6 | Fixed (including N9 login-limit side effect) |
 | N7 Existing demo passwords | Fixed — fresh production DB, demo DB archived |
 | N8 Mark paid + Q9 | Fixed — skip-and-report implemented; Q9 answered and implemented |
-| 3.1 to 3.6 | Fixed, except the PF limit in 3.4 (Q11) |
+| 3.1 to 3.6 | Fixed |
 | 4.1 to 4.8 | 4.1 to 4.7 fixed; 4.8 open |
 | 5.1 Date-dependent tests | Fixed — all test dates derive from the current clock; suite passes on the simulated dates above |
 | 5.2 Browser tests | Partly done: paging, login page, delete dialog, alumni payroll (N6) and Profile documents (N9); not in CI |
@@ -286,7 +286,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
   - ESI is rounded to the nearest rupee, and eligibility is judged on gross including bonus. Confirm both.
   - Editing allowances or bonus does not recalculate ESI or professional tax. Confirm whether it should.
 - **Fix:** keep rates and slabs in one configuration with effective dates, so past months are not recalculated with new rates.
-- **Status:** Professional tax and ESI fixed (Q5) in `server/statutory.mjs`. **Open: Q11, the PF wage limit.**
+- **Status:** Fixed (Q5, Q11) in `server/statutory.mjs`. Accountant still to confirm: the PF limit for existing staff, and that PF leaves out the 10% allowances.
 - **Checked on 30 December 2026:** ESIC's site confirms 0.75% and the ₹176 rule. The October 2026 slab (Notification 1607-F.T.) was confirmed only on compliance sites, not in the gazette itself.
 - **Entered by hand:** ESI for persons with disabilities (limit 25,000), and ESI that continues to the end of a contribution period after a raise.
 
@@ -425,7 +425,7 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 | Q8 | Should year-end leave be split between years? | **Answered:** yes. Each day counts against the balance of the calendar year it falls in. |
 | Q9 | Who approves the owner's own leave and pay if there is only one owner? | **Answered:** the single active owner approves their own leave and pay (self-review, edit/delete/process/mark-paid own payslip, own salary/statutory flags) while they are the only active owner; if another active owner exists, self-approval stays blocked. Implemented with `isSoleActiveOwner` and the `soleOwner` session field. |
 | Q10 | May one owner deactivate another owner, which allows self-approval? | **Answered:** no. An owner cannot deactivate, demote or delete another owner; an owner gives up owner status themselves. The last active owner still cannot step down. |
-| Q11 | Should PF use the new wage limit? The portal uses 15,000 (at most 1,800 a month). S.O. 5109(E) reportedly raised it to 25,000 (at most 3,000) from 17 September 2026. | Confirm with the accountant, then change `PF_WAGE_CAP` by month. The employer share rises too. |
+| Q11 | Should PF use the new wage limit? | **Answered:** yes, 25,000 (at most 3,000 a month) from October 2026; 15,000 before. The limit changed on 17 September 2026 under S.O. 5109(E), so HR works out September by hand. The gazette itself was not checked. |
 
 ## What to keep
 

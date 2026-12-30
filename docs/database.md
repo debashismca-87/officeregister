@@ -68,7 +68,7 @@ Deleting an employee (admin only) removes: linked `users` rows (explicit delete 
 | `probation_end_date`, `confirmation_date` | TEXT | optional dates |
 | `exit_date`, `exit_reason` | TEXT / TEXT DEFAULT '' | meaningful when status = Resigned (text cleared in payload when not resigned) |
 | `photo` | TEXT | image data URL (PNG/JPEG/WebP, ≤ ~1.5 MB string) or NULL |
-| `pf_enabled` | INTEGER NOT NULL DEFAULT 1 | Apply PF (12% of basic capped ₹1,800) on payroll generation |
+| `pf_enabled` | INTEGER NOT NULL DEFAULT 1 | Apply PF (12% of basic up to ₹25,000 a month (₹15,000 before October 2026)) on payroll generation |
 | `esi_enabled` | INTEGER NOT NULL DEFAULT 0 | Apply ESI (0.75%, rounded up, when monthly gross ≤ ₹21,000) |
 | `pt_enabled` | INTEGER NOT NULL DEFAULT 1 | Apply professional tax (West Bengal slab) |
 | `created_at`, `updated_at` | TEXT | |
@@ -130,7 +130,7 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `allowances` | REAL DEFAULT 0 | default 10% of basic; editable |
 | `bonus` | REAL DEFAULT 0 | editable |
 | `arrears` | REAL DEFAULT 0 | carried-forward amount; editable |
-| `pf` | REAL DEFAULT 0 | default `min(round(min(basic,15000)*0.12), 1800)` when PF enabled |
+| `pf` | REAL DEFAULT 0 | default 12% of basic up to ₹25,000 a month (₹15,000 before October 2026) when PF enabled |
 | `esi` | REAL DEFAULT 0 | default 0.75% of earned gross, rounded up, when enabled and full-month gross ≤ 21,000 |
 | `professional_tax` | REAL DEFAULT 0 | default from the West Bengal slab when enabled |
 | `tds` | REAL DEFAULT 0 | manual |

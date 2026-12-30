@@ -519,7 +519,7 @@ function PayrollRegister() {
           <li>Basic salary is the monthly salary, by calendar days for anyone who joins or leaves during the month.</li>
           <li>Approved unpaid leave and days marked Absent are deducted. Unmarked days are not.</li>
           <li>Allowances default to 10% of basic salary; bonus and arrears start at zero.</li>
-          <li>PF defaults to 12% of basic capped at ₹1,800, ESI to 0.75% rounded up when enabled and the full monthly gross is up to ₹21,000, and professional tax to the West Bengal slab for the month's gross, based on each employee's statutory settings.</li>
+          <li>PF defaults to 12% of basic up to ₹25,000 (₹15,000 before October 2026), ESI to 0.75% rounded up when enabled and the full monthly gross is up to ₹21,000, and professional tax to the West Bengal slab for the month's gross, based on each employee's statutory settings.</li>
           <li>Everything can be adjusted per payslip before marking it processed or paid.</li>
         </ul>
         {data ? (

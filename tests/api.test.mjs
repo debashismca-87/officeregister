@@ -842,11 +842,11 @@ try {
     'statutory defaults applied (PF cap, PT, net)',
     priyaSlip.basic_salary === priyaBasic &&
       priyaSlip.allowances === Math.round(priyaBasic * 0.1) &&
-      priyaSlip.pf === 1800 &&
+      priyaSlip.pf === 3000 &&
       priyaSlip.professional_tax === priyaTax &&
       priyaSlip.esi === 0 &&
-      priyaSlip.deductions === 1800 + priyaTax &&
-      priyaSlip.net_pay === priyaBasic + priyaSlip.allowances - 1800 - priyaTax,
+      priyaSlip.deductions === 3000 + priyaTax &&
+      priyaSlip.net_pay === priyaBasic + priyaSlip.allowances - 3000 - priyaTax,
     JSON.stringify(priyaSlip)
   );
   const contractSlip = afterGen.data.rows.find((r) => r.employee_code === 'EMP-0019');

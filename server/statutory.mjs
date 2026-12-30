@@ -13,20 +13,27 @@ const PROFESSIONAL_TAX = [
   { from: '', slabs: [[10000, 0], [15000, 110], [25000, 130], [40000, 150], [Infinity, 200]] }
 ];
 
-// Not part of Q5. S.O. 5109(E) reportedly raised this to 25,000 from 17 September 2026; see 3.4.
-const PF_WAGE_CAP = 15000;
+// Provident fund wage limit (Q11). S.O. 5109(E) raised it on 17 September 2026; the portal applies it
+// from October, so HR works out the split month of September 2026 by hand.
+const PF_WAGE_LIMITS = [
+  { from: '2026-10', limit: 25000 },
+  { from: '', limit: 15000 }
+];
 const PF_RATE = 0.12;
 
 const ESI_WAGE_LIMIT = 21000;
 const ESI_LOW_DAILY_WAGE = 176;
 
+/** The entry in force for a payroll month (YYYY-MM); lists are newest first. */
+const inForce = (list, month) => list.find((entry) => month >= entry.from);
+
 export function professionalTax(gross, month) {
-  const { slabs } = PROFESSIONAL_TAX.find((schedule) => month >= schedule.from);
+  const { slabs } = inForce(PROFESSIONAL_TAX, month);
   return slabs.find(([upTo]) => gross <= upTo)[1];
 }
 
-export function providentFund(basic) {
-  return Math.round(Math.min(basic, PF_WAGE_CAP) * PF_RATE);
+export function providentFund(basic, month) {
+  return Math.round(Math.min(basic, inForce(PF_WAGE_LIMITS, month).limit) * PF_RATE);
 }
 
 /**

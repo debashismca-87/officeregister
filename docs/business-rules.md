@@ -105,7 +105,7 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
   - `basic_salary` = the reduced basic from Days paid above
   - `allowances = round(basic × 0.10)`
   - `bonus = 0`, `arrears = 0`, `tds = 0`, `other_deductions = 0`
-  - `pf` = if `pf_enabled`: `min(round(min(basic, 15000) × 0.12), 1800)` else 0
+  - `pf` = if `pf_enabled`: `round(min(basic, limit) × 0.12)` else 0. The limit is 25,000 from October 2026 (at most 3,000) and 15,000 before (at most 1,800). September 2026 changed limit on the 17th; HR works out that split by hand
   - `esi` = if `esi_enabled` and full-month gross `<= 21000`: 0.75% of `basic + allowances` earned, rounded **up** to the next rupee; else 0. Also 0 when the average is ₹176 a day or less. Bonus is not counted
   - `professional_tax` = if `pt_enabled`: the West Bengal slab for `basic + allowances + bonus`. From October 2026: up to 20,000 nil; 30,000 → 100; 50,000 → 140; 1,00,000 → 170; above → 208. Earlier months: 10,000 nil; 15,000 → 110; 25,000 → 130; 40,000 → 150; above → 200
   - Editing a bonus does not change professional tax automatically; HR checks the slab
@@ -254,7 +254,7 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 | Leave entitlements | Casual 12, Sick 10, Earned 15, Comp Off/Unpaid uncapped | util.mjs |
 | Late threshold | `09:45` | util.mjs |
 | Overtime threshold | `18:30` | util.mjs |
-| PF | 12% of min(basic, 15000), capped at 1800 (limit under review, see 3.4) | statutory.mjs |
+| PF | 12% of basic up to 25000 (15000 before October 2026) | statutory.mjs |
 | ESI | 0.75% of earned gross, rounded up, when enabled and full-month gross ≤ 21000 | statutory.mjs |
 | Professional tax | West Bengal slab on the month's gross, by month | statutory.mjs |
 | Payroll gross | basic + allowances + bonus (+ arrears for net) | payroll.mjs |

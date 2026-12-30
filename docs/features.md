@@ -65,7 +65,7 @@ Sections:
 - **Personal details:** first name, last name, email, phone, date of birth, gender, address.
 - **Employment:** department, designation, joining date, employment type (Full-time / Part-time / Contract / Intern), status (Active / On Leave / Resigned), **reporting manager** (any non-resigned employee except themselves), probation end date, confirmation date. On edit, the **Monthly salary** and PF/ESI/PT checkboxes are locked (disabled with an explanation) when you are editing your own record (unless you are the sole active company owner — Q9) or when the record belongs to an HR/administrator login and you are not a company owner; the API enforces the same 403 rules. Changing an administrator login email from an admin-linked employee record is admin-only.
 - **Exit details** (appears when status = Resigned): exit date (required when Resigned — the form enforces it and the API rejects missing dates), exit reason. They are cleared automatically if status is changed back to non-resigned. Changing status or exit date for an HR/administrator-linked employee requires a company owner (N3), and the last active company owner cannot be resigned through the employee record.
-- **Compensation & statutory:** monthly salary (basic, ₹) and three checkboxes — Provident Fund (12%, capped ₹1,800), ESI (0.75%, monthly gross up to ₹21,000), Professional tax (West Bengal slab).
+- **Compensation & statutory:** monthly salary (basic, ₹) and three checkboxes — Provident Fund (12%, up to ₹3,000), ESI (0.75%, monthly gross up to ₹21,000), Professional tax (West Bengal slab).
 - **Portal access:**
   - Creating: optional checkbox **Create a portal login for this employee** → choose role (Employee / HR / Admin — HR and Admin only by a company owner, N2) and a temporary password (min 10 chars, shown as text so it can be shared). The new account must change its password at first sign-in.
   - Editing: shows the linked login's email, role, active status and a **Temporary password** badge if applicable, with a note that passwords/roles are managed under Portal users. Changing the employee's email updates the linked login's email too (conflict-checked); an administrator's login email is admin-only and a company owner's is owner-only; unrelated edits never rewrite the login email.
@@ -260,7 +260,7 @@ Key actions are recorded with actor, action, entity type/id and a human-readable
 | Leave request dates | within 2 years of the current year; span ≤ 366 calendar days |
 | Late arrival threshold | check-in after **09:45** |
 | Overtime threshold | check-out after **18:30** |
-| PF default | 12% of basic, capped ₹1,800 (wage cap ₹15,000) |
+| PF default | 12% of basic up to ₹25,000 a month (₹15,000 before October 2026) |
 | ESI default | 0.75% of earned gross, rounded up, when enabled and full monthly gross ≤ ₹21,000 |
 | Professional tax default | West Bengal slab for the month: nil to ₹208 |
 | Employees per CSV import | 500 rows (holidays: 500 rows) |

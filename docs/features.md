@@ -151,7 +151,7 @@ Sections:
 - **Empty state** (month not generated): explains defaults with a Generate button. **Generate payroll** opens a confirmation modal stating what will be created and the statutory defaults, and whether employees are missing payslips. It also lists past working days with no attendance or leave, which will be paid in full. Generation is idempotent and only fills in people employed that month without a payslip. Payslips whose inputs changed later show **Out of date** and offer **Recalculate**.
 - **Table:** employee (avatar, code), department, basic, allowances, bonus, deductions (total), net pay, status badge, actions — edit (pencil; view for paid) and delete draft (trash; hidden when locked or non-draft).
 - **Edit/View payslip modal** (large):
-  - Basic salary (read-only), Allowances, Bonus, Arrears (carried-forward), Provident fund, ESI, Professional tax, TDS, Other deductions, Status, Notes, and the company's own PF and ESI shares, which are not taken from pay — with a live **Net pay** preview showing gross − deductions.
+  - Basic salary (read-only), HRA, Conveyance, Bonus, Arrears (carried-forward), Provident fund, ESI, Professional tax, TDS, Other deductions, Status, Notes, and the company's own PF and ESI shares, which are not taken from pay — with a live **Net pay** preview showing gross − deductions.
   - Status options: Draft → Draft/Processed/Paid; Processed → Processed/Paid; Paid → locked (single option). Paid rows open read-only with a **Print payslip** button.
   - If the month is locked, inputs and Save are disabled with an explanatory alert. Server validates non-negative amounts and net ≥ 0; `processed_at`/`payment_date` are set automatically by status; employees are notified when their payslip becomes Processed or Paid.
 - **Mark paid:** confirmation explains that all Processed payslips become Paid with today's payment date; Draft rows are untouched. The API returns how many were updated (and a message if only drafts exist).
@@ -212,7 +212,7 @@ Sections:
 `/payroll` as an employee.
 
 - Table: month, basic salary, allowances, bonus, deductions, net pay, status badge, **View payslip**.
-- **Payslip modal:** company header + status badge; employee details; **Earnings** (Basic salary, Allowances, Bonus, Arrears when > 0, Gross earnings) and **Deductions** (PF, ESI, Professional tax, TDS, Other deductions, Total deductions) and the highlighted **Net pay** row; paid/processed dates and notes when present. Footer: **Print payslip** (opens the browser print dialog; print CSS prints only the payslip) and Close.
+- **Payslip modal:** company header + status badge; employee details; **Earnings** (Basic salary, HRA, Conveyance, Bonus, Arrears when > 0, Gross earnings) and **Deductions** (PF, ESI, Professional tax, TDS, Other deductions, Total deductions) and the highlighted **Net pay** row; paid/processed dates and notes when present. Footer: **Print payslip** (opens the browser print dialog; print CSS prints only the payslip) and Close.
 
 ## Cross-cutting behaviour
 

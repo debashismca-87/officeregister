@@ -395,7 +395,7 @@ export default function EmployeeDetail() {
               </li>
             </ul>
             <p className="field-hint">
-              Payroll generation applies 10% allowances plus these statutory defaults. See{' '}
+              Payroll generation applies 10% allowances (HRA 8%, conveyance 2%) plus these statutory defaults. See{' '}
               <Link to="/payroll" className="btn-link">
                 payroll
               </Link>

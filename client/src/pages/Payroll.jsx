@@ -152,7 +152,9 @@ function PayrollRegister() {
         'Days employed',
         'Unpaid days',
         'Basic salary',
-        'Allowances',
+        'HRA',
+        'Conveyance',
+        'Total allowances',
         'Bonus',
         'Arrears',
         'PF',
@@ -175,6 +177,8 @@ function PayrollRegister() {
         row.employed_days ?? '',
         row.unpaid_days ?? '',
         row.basic_salary,
+        row.hra ?? '',
+        row.conveyance ?? '',
         row.allowances,
         row.bonus,
         row.arrears,
@@ -526,7 +530,7 @@ function PayrollRegister() {
         <ul className="modal-list">
           <li>Basic salary is the monthly salary, by calendar days for anyone who joins or leaves during the month.</li>
           <li>Approved unpaid leave and days marked Absent are deducted. Unmarked days are not.</li>
-          <li>Allowances default to 10% of basic salary; bonus and arrears start at zero.</li>
+          <li>Allowances default to 10% of basic salary (HRA 8%, conveyance 2%); bonus and arrears start at zero.</li>
           <li>PF defaults to 12% of basic, up to ₹25,000 (₹15,000 before October 2026). ESI is 0.75% of basic, rounded up, when enabled and the full monthly basic is up to ₹21,000; after a raise it continues until the contribution period ends. Allowances are HRA or conveyance, so PF and ESI leave them out. Professional tax counts them and follows the West Bengal slab.</li>
           <li>The company's own PF and ESI shares are worked out too. They are not taken from anyone's pay.</li>
           <li>Everything can be adjusted per payslip before marking it processed or paid.</li>
@@ -693,7 +697,8 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
   const lockedRow = row.status === 'Paid';
   const readOnly = lockedRow || monthLocked;
   const [values, setValues] = useState({
-    allowances: String(row.allowances),
+    hra: String(row.hra ?? ''),
+    conveyance: String(row.conveyance ?? ''),
     bonus: String(row.bonus),
     arrears: String(row.arrears),
     pf: String(row.pf),
@@ -716,7 +721,10 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
 
   const num = (key) => Number(values[key] || 0) || 0;
   const totalDeductions = num('pf') + num('esi') + num('professional_tax') + num('tds') + num('other_deductions');
-  const net = Math.round((Number(row.basic_salary) + num('allowances') + num('bonus') + num('arrears') - totalDeductions) * 100) / 100;
+  // Payslips paid before HRA and conveyance were recorded have only the total, and are read-only.
+  const hasParts = row.hra !== null;
+  const allowances = hasParts ? num('hra') + num('conveyance') : Number(row.allowances);
+  const net = Math.round((Number(row.basic_salary) + allowances + num('bonus') + num('arrears') - totalDeductions) * 100) / 100;
 
   function update(field) {
     return (event) => setValues((prev) => ({ ...prev, [field]: event.target.value }));
@@ -743,7 +751,8 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
       await api(`/payroll/${row.id}`, {
         method: 'PATCH',
         body: {
-          allowances: num('allowances'),
+          hra: num('hra'),
+          conveyance: num('conveyance'),
           bonus: num('bonus'),
           arrears: num('arrears'),
           pf: num('pf'),
@@ -820,7 +829,7 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
             <div>
               <p>
                 Salary, dates, leave or attendance changed after this payslip was generated. Recalculating resets
-                allowances, PF, ESI and professional tax to their defaults and keeps the other saved amounts.
+                HRA, conveyance, PF, ESI and professional tax to their defaults and keeps the other saved amounts.
               </p>
               <button type="button" className="btn btn-secondary btn-sm" onClick={recalculate} disabled={busy}>
                 Recalculate
@@ -834,22 +843,42 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
           <Field label="Basic salary (₹)" htmlFor="slip-basic">
             <input id="slip-basic" className="input" type="number" value={row.basic_salary} disabled />
           </Field>
-          <Field
-            label="Allowances (₹)"
-            htmlFor="slip-allowances"
-            hint="HRA or conveyance. Professional tax is not updated when you change this."
-          >
-            <input
-              id="slip-allowances"
-              className="input"
-              type="number"
-              min="0"
-              step="1"
-              value={values.allowances}
-              onChange={update('allowances')}
-              disabled={readOnly}
-            />
-          </Field>
+          {hasParts ? (
+            <>
+              <Field
+                label="HRA (₹)"
+                htmlFor="slip-hra"
+                hint="Professional tax is not updated when you change HRA or conveyance."
+              >
+                <input
+                  id="slip-hra"
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={values.hra}
+                  onChange={update('hra')}
+                  disabled={readOnly}
+                />
+              </Field>
+              <Field label="Conveyance (₹)" htmlFor="slip-conveyance">
+                <input
+                  id="slip-conveyance"
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={values.conveyance}
+                  onChange={update('conveyance')}
+                  disabled={readOnly}
+                />
+              </Field>
+            </>
+          ) : (
+            <Field label="Allowances (₹)" htmlFor="slip-allowances">
+              <input id="slip-allowances" className="input" type="number" value={row.allowances} disabled />
+            </Field>
+          )}
           <Field label="Bonus (₹)" htmlFor="slip-bonus">
             <input
               id="slip-bonus"
@@ -991,14 +1020,14 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
           <span>
             Net pay
             <span className="field-hint block">
-              Gross {formatCurrency(Number(row.basic_salary) + num('allowances') + num('bonus') + num('arrears'))} −
+              Gross {formatCurrency(Number(row.basic_salary) + allowances + num('bonus') + num('arrears'))} −
               deductions {formatCurrency(totalDeductions)}
             </span>
           </span>
           <strong>{formatCurrency(net)}</strong>
         </div>
         {!readOnly ? (
-          <p className="field-hint">Net pay is recalculated from basic, allowances, bonus, arrears and the deduction breakdown.</p>
+          <p className="field-hint">Net pay is recalculated from basic, HRA, conveyance, bonus, arrears and the deduction breakdown.</p>
         ) : null}
       </form>
     </Modal>
@@ -1162,10 +1191,23 @@ function PayslipModal({ slip, employee, onClose }) {
             <span>Basic salary</span>
             <span>{formatCurrency(slip.basic_salary)}</span>
           </div>
-          <div className="slip-row">
-            <span>Allowances</span>
-            <span>{formatCurrency(slip.allowances)}</span>
-          </div>
+          {slip.hra === null ? (
+            <div className="slip-row">
+              <span>Allowances</span>
+              <span>{formatCurrency(slip.allowances)}</span>
+            </div>
+          ) : (
+            <>
+              <div className="slip-row">
+                <span>House rent allowance (HRA)</span>
+                <span>{formatCurrency(slip.hra)}</span>
+              </div>
+              <div className="slip-row">
+                <span>Conveyance allowance</span>
+                <span>{formatCurrency(slip.conveyance)}</span>
+              </div>
+            </>
+          )}
           <div className="slip-row">
             <span>Bonus</span>
             <span>{formatCurrency(slip.bonus)}</span>

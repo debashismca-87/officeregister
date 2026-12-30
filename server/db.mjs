@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pensionEligible } from './statutory.mjs';
+import { pensionEligible, splitAllowances } from './statutory.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(__dirname, 'data');
@@ -292,6 +292,16 @@ ensureColumn('payroll', 'unpaid_amount', 'REAL');
 // Q12: what the company pays on top of net pay. NULL on payslips generated before these existed.
 for (const column of ['employer_eps', 'employer_epf', 'employer_edli', 'employer_admin', 'employer_esi']) {
   ensureColumn('payroll', column, 'REAL');
+}
+
+// Q13: the two parts of allowances. Unpaid payslips get them here; paid ones never change and stay NULL.
+ensureColumn('payroll', 'hra', 'REAL');
+if (ensureColumn('payroll', 'conveyance', 'REAL')) {
+  const setParts = db.prepare('UPDATE payroll SET hra = ?, conveyance = ? WHERE id = ?');
+  for (const row of db.prepare("SELECT id, allowances FROM payroll WHERE status <> 'Paid'").all()) {
+    const { hra, conveyance } = splitAllowances(Number(row.allowances));
+    setParts.run(hra, conveyance, row.id);
+  }
 }
 
 // N4: Resigned employees must have an exit date. Existing rows without one get a fixed stored

@@ -10,6 +10,7 @@ import {
   esiShares,
   professionalTax,
   providentFund,
+  splitAllowances,
   statutoryWages
 } from '../statutory.mjs';
 import {
@@ -84,6 +85,7 @@ function defaultAmounts(pay, month, bonus = 0) {
     : { eps: 0, epf: 0, edli: 0, admin: 0 };
   return {
     allowances,
+    ...splitAllowances(allowances),
     pf: employee.pf_enabled ? providentFund(wages, month) : 0,
     esi: esi.employee,
     pt: employee.pt_enabled ? professionalTax(basic + allowances + bonus, month) : 0,
@@ -144,6 +146,8 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
     (acc, row) => {
       acc.basic = round2(acc.basic + Number(row.basic_salary));
       acc.allowances = round2(acc.allowances + Number(row.allowances));
+      acc.hra = round2(acc.hra + Number(row.hra));
+      acc.conveyance = round2(acc.conveyance + Number(row.conveyance));
       acc.bonus = round2(acc.bonus + Number(row.bonus));
       acc.arrears = round2(acc.arrears + Number(row.arrears));
       acc.pf = round2(acc.pf + Number(row.pf));
@@ -162,6 +166,8 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
     {
       basic: 0,
       allowances: 0,
+      hra: 0,
+      conveyance: 0,
       bonus: 0,
       arrears: 0,
       pf: 0,
@@ -240,8 +246,8 @@ router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
       (employee_id, month, basic_salary, allowances, bonus, arrears, pf, esi, professional_tax,
        tds, other_deductions, deductions, net_pay, status,
        monthly_salary, month_days, employed_days, unpaid_days, unpaid_amount,
-       employer_eps, employer_epf, employer_edli, employer_admin, employer_esi)
-     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, 0, 0, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       employer_eps, employer_epf, employer_edli, employer_admin, employer_esi, hra, conveyance)
+     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, 0, 0, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   let created = 0;
@@ -249,13 +255,13 @@ router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
   try {
     for (const pay of employees) {
       const basic = pay.basic_salary;
-      const { allowances, pf, esi, pt, employer } = defaultAmounts(pay, month);
+      const { allowances, hra, conveyance, pf, esi, pt, employer } = defaultAmounts(pay, month);
       const deductions = round2(pf + esi + pt);
       const net = round2(basic + allowances - deductions);
       const result = insert.run(
         pay.employee.id, month, basic, allowances, pf, esi, pt, deductions, net,
         pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount,
-        ...employer
+        ...employer, hra, conveyance
       );
       created += Number(result.changes);
     }
@@ -407,10 +413,12 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
   }
 
   const numericFields = [
-    'allowances', 'bonus', 'arrears', 'pf', 'esi', 'professional_tax', 'tds', 'other_deductions', ...EMPLOYER_FIELDS
+    'allowances', 'hra', 'conveyance', 'bonus', 'arrears', 'pf', 'esi', 'professional_tax', 'tds', 'other_deductions', ...EMPLOYER_FIELDS
   ];
   const values = {
     allowances: Number(row.allowances),
+    hra: Number(row.hra),
+    conveyance: Number(row.conveyance),
     bonus: Number(row.bonus),
     arrears: Number(row.arrears),
     pf: Number(row.pf),
@@ -428,6 +436,17 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
       }
       values[field] = round2(num);
     }
+  }
+
+  // Allowances is always the sum of its two parts. A total sent on its own is split the default way.
+  if (body.hra !== undefined || body.conveyance !== undefined) {
+    const total = round2(values.hra + values.conveyance);
+    if (body.allowances !== undefined && values.allowances !== total) {
+      return res.status(400).json({ error: 'Allowances must equal HRA plus conveyance.' });
+    }
+    values.allowances = total;
+  } else if (body.allowances !== undefined) {
+    Object.assign(values, splitAllowances(values.allowances));
   }
 
   let status = row.status;
@@ -453,13 +472,15 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
 
   db.prepare(
     `UPDATE payroll SET
-       allowances = ?, bonus = ?, arrears = ?, pf = ?, esi = ?, professional_tax = ?, tds = ?,
+       allowances = ?, hra = ?, conveyance = ?, bonus = ?, arrears = ?, pf = ?, esi = ?, professional_tax = ?, tds = ?,
        other_deductions = ?, deductions = ?, net_pay = ?, status = ?, notes = ?,
        processed_at = ?, payment_date = ?,
        ${EMPLOYER_FIELDS.map((field) => `${field} = ?`).join(', ')}
      WHERE id = ?`
   ).run(
     values.allowances,
+    values.hra,
+    values.conveyance,
     values.bonus,
     values.arrears,
     values.pf,
@@ -520,19 +541,19 @@ router.post('/:id/recalculate', requireRole('admin', 'hr'), (req, res) => {
     return res.status(409).json({ error: `This employee was not employed in ${row.month}, so there is nothing to pay.` });
   }
 
-  const { allowances, pf, esi, pt, employer } = defaultAmounts(pay, row.month, Number(row.bonus));
+  const { allowances, hra, conveyance, pf, esi, pt, employer } = defaultAmounts(pay, row.month, Number(row.bonus));
   const deductions = round2(pf + esi + pt + Number(row.tds) + Number(row.other_deductions));
   const net = round2(pay.basic_salary + allowances + Number(row.bonus) + Number(row.arrears) - deductions);
   if (net < 0) {
     return res.status(400).json({ error: 'Net pay would be negative. Reduce TDS or other deductions first.' });
   }
   db.prepare(
-    `UPDATE payroll SET basic_salary = ?, allowances = ?, pf = ?, esi = ?, professional_tax = ?, deductions = ?,
+    `UPDATE payroll SET basic_salary = ?, allowances = ?, hra = ?, conveyance = ?, pf = ?, esi = ?, professional_tax = ?, deductions = ?,
        net_pay = ?, monthly_salary = ?, month_days = ?, employed_days = ?, unpaid_days = ?, unpaid_amount = ?,
        ${EMPLOYER_FIELDS.map((field) => `${field} = ?`).join(', ')}
      WHERE id = ?`
   ).run(
-    pay.basic_salary, allowances, pf, esi, pt, deductions, net,
+    pay.basic_salary, allowances, hra, conveyance, pf, esi, pt, deductions, net,
     pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount, ...employer, id
   );
   logAudit(

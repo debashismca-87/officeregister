@@ -86,6 +86,13 @@ try {
     !/employment has ended|not allowed|permission|Request failed/i.test(info.body),
     'error text found in page'
   );
+  browser.evalJson(`(() => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'View payslip').click(); return true; })()`);
+  const slip = await browser.waitFor(`document.querySelector('.slip-table')?.textContent`, { timeoutMs: 8000 });
+  check(
+    'the payslip names HRA and conveyance',
+    slip.ok && slip.value.includes('House rent allowance (HRA)') && slip.value.includes('Conveyance allowance'),
+    JSON.stringify(slip.value)
+  );
 } catch (err) {
   failures += 1;
   console.error('UI TEST ERROR:', err.message);

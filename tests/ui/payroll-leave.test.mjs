@@ -97,6 +97,15 @@ try {
   const total = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   check('the register shows the paid days', row.includes(`${total - 1} of ${total} days`), row);
 
+  browser.run(['click', '[aria-label="Open payslip for Testperson ' + template.last_name + '"]']);
+  await wait(`Boolean(document.querySelector('#slip-hra'))`);
+  const hra = Number(browser.evalJson(`document.querySelector('#slip-hra').value`));
+  browser.run(['fill', '#slip-hra', String(hra + 1000)]);
+  clickButton('Save payslip');
+  await wait(`!document.querySelector('[role=dialog]')`);
+  const saved = (await call('GET', `/payroll?month=${thisMonth}`, token)).rows.find((r) => r.employee_id === employee.id);
+  check('HRA can be edited apart from conveyance', saved.hra === hra + 1000 && saved.allowances === saved.hra + saved.conveyance && saved.conveyance > 0, JSON.stringify(saved));
+
   browser.run(['click', '[aria-label="Previous month"]']);
   await wait(`Boolean([...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Generate payroll' && !b.disabled))`);
   clickButton('Generate payroll');

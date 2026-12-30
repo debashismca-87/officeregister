@@ -21,7 +21,7 @@ Complete documentation lives in [`docs/`](./docs/README.md):
 | [docs/api-reference.md](./docs/api-reference.md) | Every REST endpoint, permissions, payloads, responses, errors, import formats, examples |
 | [docs/business-rules.md](./docs/business-rules.md) | Holidays-aware working days, leave/half-day/comp-off rules, statutory payroll formulas, onboarding rules, notifications & audit catalogues |
 | [docs/accounting-rules.md](./docs/accounting-rules.md) | PF, ESI and professional tax: rules, sources, and what to confirm before filing |
-| [docs/testing.md](./docs/testing.md) | 473-check API suite, UI regression tests, CI, design check, manual QA checklist |
+| [docs/testing.md](./docs/testing.md) | 487-check API suite, UI regression tests, CI, design check, manual QA checklist |
 | [docs/ui-design.md](./docs/ui-design.md) | Product UI conventions, tokens summary, responsive/print/accessibility, design check status |
 | [docs/troubleshooting.md](./docs/troubleshooting.md) | Common problems and fixes |
 
@@ -61,8 +61,8 @@ npm start       # serves API + built client from http://localhost:4000
 | `npm start` | Serves the built client and API from port 4000 (requires `JWT_SECRET`) |
 | `npm run seed` | Seeds demo data into an empty database. If the database has data it refuses; `npm run seed -- --force` backs it up, then replaces everything |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, optional `--name`, `--password`, `--force`) |
-| `npm test` | Boots an isolated test server + database and runs 473 API checks (50 statutory, 295 integration, 31 regression, 52 owner decisions, 45 production) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (53 checks, 8 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
+| `npm test` | Boots an isolated test server + database and runs 487 API checks (55 statutory, 295 integration, 31 regression, 52 owner decisions, 54 production) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (55 checks, 8 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
 | `npm run backup` | Writes a consistent SQLite backup to `server/data/backups/` using `VACUUM INTO` |
 | `npm run restore -- <file>` | Checks a backup, saves the current database, then replaces it. Stop the portal first |
 
@@ -93,7 +93,7 @@ The login screen has **Use** buttons that fill each demo account. New portal log
 - **Departments** — create/edit/delete (blocked while employees exist), headcount per department.
 - **Attendance** — monthly register matrix with sticky header/employee column, click-to-edit modal (status, check-in/out, notes), late = check-in after 09:45 and overtime = check-out after 18:30 shown in tooltips and summaries, future days disabled.
 - **Leave** — status tabs with counts, review modal with note (approval marks working days — skipping weekends and holidays — as `Leave`, or `Half Day` for half-day requests), **team leave calendar** (approved + pending + holidays), **apply on behalf of an employee**, half-day support and a `Comp Off` leave type.
-- **Payroll** — month picker, generate draft payslips with **statutory defaults** (basic salary by calendar days, less unpaid leave and absences; allowances 10%; PF 12% of basic up to ₹25,000 a month (₹15,000 before October 2026); ESI 0.75% rounded up when enabled and monthly basic ≤ ₹21,000; professional tax by West Bengal slab), editable **allowances, bonus, arrears, PF, ESI, professional tax, TDS and other deductions** with live net preview, status workflow `Draft → Processed → Paid` (paid rows locked), **bulk mark processed payslips paid**, **lock/unlock the month** (lock blocks generate/edit/delete; unlock is admin-only), delete drafts, CSV export, printable payslips.
+- **Payroll** — month picker, generate draft payslips with **statutory defaults** (basic salary by calendar days, less unpaid leave and absences; allowances 10% (HRA 8%, conveyance 2%); PF 12% of basic up to ₹25,000 a month (₹15,000 before October 2026); ESI 0.75% rounded up when enabled and monthly basic ≤ ₹21,000; professional tax by West Bengal slab), editable **allowances, bonus, arrears, PF, ESI, professional tax, TDS and other deductions** with live net preview, status workflow `Draft → Processed → Paid` (paid rows locked), **bulk mark processed payslips paid**, **lock/unlock the month** (lock blocks generate/edit/delete; unlock is admin-only), delete drafts, CSV export, printable payslips.
 - **Reports** — Headcount, Attendance (present/WFH/half day/leave/absent, late days, overtime, attendance %, marked days), Leave (yearly approved days per type incl. Comp Off), Payroll (register, totals and **cost by department**), and **Activity** (audit log with entity filter) — each with CSV export.
 - **Portal users** (Admin only) — create/edit accounts, roles, employee link, activate/deactivate, password reset (forces change at next sign-in), temporary-password badge. Admins cannot deactivate or demote themselves.
 - **Profile** — account details, **profile photo upload/remove**, password change.

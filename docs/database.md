@@ -129,7 +129,8 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `employee_id` | INTEGER NOT NULL → employees(id) ON DELETE CASCADE | |
 | `month` | TEXT NOT NULL | YYYY-MM; **UNIQUE(employee_id, month)** |
 | `basic_salary` | REAL NOT NULL | Employee monthly salary at generation time |
-| `allowances` | REAL DEFAULT 0 | default 10% of basic; editable |
+| `allowances` | REAL DEFAULT 0 | default 10% of basic; always `hra + conveyance` |
+| `hra`, `conveyance` | REAL, nullable | The two parts of `allowances` (Q13); NULL on payslips paid before they existed |
 | `bonus` | REAL DEFAULT 0 | editable |
 | `arrears` | REAL DEFAULT 0 | carried-forward amount; editable |
 | `pf` | REAL DEFAULT 0 | default 12% of basic up to ₹25,000 a month (₹15,000 before October 2026) when PF enabled |
@@ -270,7 +271,7 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
    - `employees`: `reporting_manager_id`, `probation_end_date`, `confirmation_date`, `exit_date`, `exit_reason`, `photo`, `pf_enabled`, `esi_enabled`, `pt_enabled`, `eps_enabled`
    - `users`: `must_change_password`, `is_owner` (existing DBs: earliest admin promoted to owner once when added), `token_version`
    - `leave_requests`: `half_day`
-   - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`, `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount`, `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi`
+   - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`, `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount`, `hra`, `conveyance`, `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi`
    - **N4 backfill (idempotent):** `Resigned` employees without an `exit_date` are given a fixed stored date — `COALESCE(date(updated_at), date(joining_date), date('now'))` — once at startup, never re-derived from today on each request.
 4. New tables (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`, `retired_employee_codes`) are created by step 1 for old databases automatically.
 

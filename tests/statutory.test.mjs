@@ -6,6 +6,7 @@ import {
   pensionEligible,
   professionalTax,
   providentFund,
+  splitAllowances,
   statutoryWages
 } from '../server/statutory.mjs';
 
@@ -40,6 +41,10 @@ for (const [basic, month, pf] of [
   same(`PF on ${basic} wages in ${month}`, providentFund(basic, month), pf);
 }
 
+for (const [total, parts] of [[2000, '1600+400'], [2273, '1818+455'], [0, '0+0'], [0.7, '0.7+0'], [100.55, '80+20.55']]) {
+  const { hra, conveyance } = splitAllowances(total);
+  same(`an allowance of ${total} splits into HRA and conveyance`, `${hra}+${conveyance}`, parts);
+}
 same('HRA and conveyance do not count as PF and ESI wages', statutoryWages(20000), 20000);
 
 // EPFO's own FAQ table (question 13) for October 2026: [wages, EPS, EPF, EDLI, administration].

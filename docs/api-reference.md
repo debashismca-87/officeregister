@@ -377,7 +377,7 @@ Response:
 
 Rows also have `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount` (null on payslips generated before they existed) and `stale`. `activeEmployees` counts people employed in the month; `missing` counts those without a payslip.
 
-Rows and `totals` also have the company's shares: `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi`. `PATCH /payroll/:id` accepts them. `deposits` has the amounts to pay in: `pf` (`members`, `employee`, `eps`, `epf`, `edli`, `admin`, `total`), `esi` (`employee`, `employer`, `total`), `professional_tax`, and `incomplete` (payslips with no company share recorded).
+Rows and `totals` also have `hra` and `conveyance`, the two parts of `allowances` (null on payslips paid before they existed), and the company's shares: `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi`. `PATCH /payroll/:id` accepts them. `deposits` has the amounts to pay in: `pf` (`members`, `employee`, `eps`, `epf`, `edli`, `admin`, `total`), `esi` (`employee`, `employer`, `total`), `professional_tax`, and `incomplete` (payslips with no company share recorded).
 
 ### `GET /payroll/preview?month=YYYY-MM` — Manager
 
@@ -395,7 +395,7 @@ Response: `{ month, created, skipped, message }`. Audit + no per-employee notifi
 
 ### `PATCH /payroll/:id` — Manager
 
-Body (any subset): `{ allowances?, bonus?, arrears?, pf?, esi?, professional_tax?, tds?, other_deductions?, status?, notes? }` — each amount must be a number ≥ 0; `status` ∈ Draft/Processed/Paid and cannot move backwards; `notes` ≤ 500 chars.
+Body (any subset): `{ hra?, conveyance?, allowances?, bonus?, arrears?, pf?, esi?, professional_tax?, tds?, other_deductions?, status?, notes? }` — each amount must be a number ≥ 0; `status` ∈ Draft/Processed/Paid and cannot move backwards; `notes` ≤ 500 chars.
 Blocks: 409 if month locked; 409 if the row is already Paid; 400 if resulting net < 0.
 Recalculates `deductions` (sum of five deduction columns) and `net_pay = basic + allowances + bonus + arrears - deductions`; sets `processed_at` when leaving Draft; sets `payment_date = today` when Paid.
 Side effects: audit "updated payslip" (status change or amounts adjusted); notify employee user when status changes to Processed or Paid.

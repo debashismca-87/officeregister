@@ -145,6 +145,9 @@ try {
   check('ESI has an employee and an employer share', slip.esi === 113 && slip.employer_esi === 488, [slip.esi, slip.employer_esi]);
   slip = slipFor(data, nearLimit);
   check('an allowance does not push someone out of ESI', slip.esi === 150 && slip.employer_esi === 650, [slip.esi, slip.employer_esi]);
+  slip = slipFor(data, member);
+  check('the allowance is 8% HRA and 2% conveyance', slip.hra === 1600 && slip.conveyance === 400 && slip.allowances === 2000, slip);
+  check('the register totals both parts', data.totals.hra + data.totals.conveyance === data.totals.allowances, data.totals);
   const sum = (field) => data.rows.reduce((total, row) => total + row[field], 0);
   const { pf } = data.deposits;
   check(
@@ -154,6 +157,18 @@ try {
     pf
   );
   check('the ESI deposit adds up', data.deposits.esi.total === 113 + 488 + 150 + 650, data.deposits.esi);
+
+  const change = (body) => call('PATCH', `/payroll/${slip.id}`, hr, body);
+  res = await change({ hra: 3000 });
+  check('changing HRA changes the total and net pay', res.data.item?.allowances === 3400 && res.data.item.conveyance === 400 && res.data.item.net_pay === slip.net_pay + 1400, res.data);
+  res = await change({ hra: 3000, conveyance: 500, allowances: 9 });
+  check('a total that does not match its parts is refused', res.status === 400, res.data);
+  res = await change({ conveyance: -1 });
+  check('a negative conveyance is refused', res.status === 400, res.data);
+  res = await change({ allowances: 1000 });
+  check('a total sent on its own is split', res.data.item?.hra === 800 && res.data.item.conveyance === 200, res.data);
+  res = await call('POST', `/payroll/${slip.id}/recalculate`, hr);
+  check('recalculating resets both parts', res.data.item?.hra === 1600 && res.data.item.conveyance === 400 && res.data.item.net_pay === slip.net_pay, res.data);
 
   await call('PUT', `/employees/${worker.id}`, owner, { ...worker, monthly_salary: 30000 });
   for (const month of ['2027-09', '2027-10']) await call('POST', '/payroll/generate', hr, { month });
@@ -270,6 +285,17 @@ try {
   const secure = await fetch(`${base}/health`, { headers: { 'X-Forwarded-Proto': 'https' } });
   const plain = await fetch(`${base}/health`);
   check('HTTPS visitors are told to stay on HTTPS', secure.headers.has('strict-transport-security') && !plain.headers.has('strict-transport-security'));
+
+  // ---------- Upgrade ----------
+  const oldDb = path.join(workDir, 'old.db');
+  withDb(dbPath, (conn) => conn.prepare('VACUUM INTO ?').run(oldDb));
+  withDb(oldDb, (conn) => conn.exec('ALTER TABLE payroll DROP COLUMN hra; ALTER TABLE payroll DROP COLUMN conveyance;'));
+  res = await runNode(['--input-type=module', '-e', "await import('./server/db.mjs')"], { DB_PATH: oldDb });
+  const upgraded = withDb(oldDb, (conn) => conn.prepare('SELECT status, allowances, hra, conveyance FROM payroll').all());
+  const paid = upgraded.filter((r) => r.status === 'Paid');
+  const unpaid = upgraded.filter((r) => r.status !== 'Paid');
+  check('an upgrade splits unpaid payslips', unpaid.length > 0 && unpaid.every((r) => r.hra !== null && Math.abs(r.hra + r.conveyance - r.allowances) < 0.001), res);
+  check('and leaves paid ones as they were', paid.length > 0 && paid.every((r) => r.hra === null && r.conveyance === null), paid[0]);
 
   // ---------- Backup and restore ----------
   const today1 = fs.readdirSync(backups).filter((n) => n.startsWith('app-auto-') && !old.includes(n));

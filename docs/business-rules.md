@@ -105,7 +105,7 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
 - Scope: everyone employed on at least one day of the month.
 - For each, if no row exists (unique `(employee_id, month)` with `INSERT OR IGNORE`):
   - `basic_salary` = the reduced basic from Days paid above
-  - `allowances = round(basic × 0.10)`
+  - `allowances = round(basic × 0.10)`, split into `hra` (8% of basic) and `conveyance` (the rest) (Q13)
   - `bonus = 0`, `arrears = 0`, `tds = 0`, `other_deductions = 0`
   - `pf` = if `pf_enabled`: `round(min(basic, limit) × 0.12)` else 0. The limit is 25,000 from October 2026 (at most 3,000) and 15,000 before (at most 1,800). September 2026 changed limit on the 17th; HR works out that split by hand
   - PF and ESI wages = `basic`; the allowance is HRA or conveyance and does not count (Q12)
@@ -123,7 +123,8 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
 ### Editing (`PATCH /payroll/:id`)
 
 - Month must be unlocked (409) and the row must not be `Paid` (409).
-- Amount fields: `allowances`, `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, and the five `employer_*` fields — each must be a finite number ≥ 0 (rounded to 2 decimals); omitted fields keep their current values.
+- `allowances` is always `hra + conveyance`. A total sent alone is split the default way; a total that does not match its parts → 400.
+- Amount fields: `hra`, `conveyance`, `allowances`, `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, and the five `employer_*` fields — each must be a finite number ≥ 0 (rounded to 2 decimals); omitted fields keep their current values.
 - `deductions` is always recomputed as the sum of the five deduction fields (even when only retained values are used).
 - `net_pay = basic + allowances + bonus + arrears − deductions`; `< 0` → 400.
 - `status`: Draft → Draft/Processed/Paid; Processed → Processed/Paid; Paid → blocked entirely by the paid lock. Moving backwards is 400.

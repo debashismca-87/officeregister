@@ -26,6 +26,8 @@ const ESI_WAGE_LIMIT = 21000;
 const ESI_LOW_DAILY_WAGE = 176;
 
 const ALLOWANCE_RATE = 0.1;
+/** HRA's part of the allowance: 8% of basic, leaving 2% for conveyance (Q13). */
+const HRA_PART = 0.8;
 
 const paise = (amount) => Math.round(amount * 100) / 100;
 
@@ -33,6 +35,12 @@ const paise = (amount) => Math.round(amount * 100) / 100;
 const inForce = (list, month) => list.find((entry) => month >= entry.from);
 
 export const defaultAllowances = (basic) => Math.round(basic * ALLOWANCE_RATE);
+
+/** Splits an allowance into HRA and conveyance. The two always add up to it. */
+export function splitAllowances(total) {
+  const hra = Math.min(total, Math.round(total * HRA_PART));
+  return { hra, conveyance: paise(total - hra) };
+}
 
 /**
  * Wages for PF and ESI under section 2(88) of the Code on Social Security, 2020 (Q12). The owner

@@ -8,11 +8,11 @@
 
 **File:** `tests/owner-decisions.test.mjs` · **Run:** part of `npm test` · **Checks:** 52. Own server (:4995) and scratch database. Covers Q3 to Q8 and Q10.
 
-`tests/statutory.test.mjs` (50 checks, no server) covers both PF shares against the EPFO table (Q11, Q12), the professional tax slab edges, the October 2026 change, and ESI rounding, limits and contribution periods (Q5).
+`tests/statutory.test.mjs` (55 checks, no server) covers both PF shares against the EPFO table (Q11, Q12), the professional tax slab edges, the October 2026 change, and ESI rounding, limits and contribution periods (Q5).
 
 ## Production suite
 
-**File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 45. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
+**File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 54. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
 
 ## Automated API integration suite
 
@@ -93,7 +93,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (473 API checks; date-independent via clock-relative test data)
+5. `npm test` (487 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -186,7 +186,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 
 ## Known limitations of this test setup
 
-- Eight browser test files (53 checks) run through `agent-browser`. CI installs it and runs them, but the workflow has not run yet because the repository has no remote.
+- Eight browser test files (55 checks) run through `agent-browser`. CI installs it and runs them, but the workflow has not run yet because the repository has no remote.
 - The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
 - Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 100/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
 - Note the per-IP login limit is exercised at the very end of the API suite (it temporarily blocks the test client's IP for logins).

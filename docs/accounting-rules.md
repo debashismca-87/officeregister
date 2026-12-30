@@ -10,7 +10,8 @@ PF and ESI are due on "wages", which since 21 November 2025 means everything pai
 
 The owner confirmed on 30 December 2026 that the portal's 10% allowance is HRA or conveyance (Q12). So PF and ESI are worked out on basic alone. Professional tax still counts the allowance.
 
-- **Keep proof.** Salary agreements and payslips should name it HRA or conveyance. An allowance with any other name counts as wages, and PF would then be underpaid.
+- **How it is split (Q13):** HRA 8% of basic, conveyance 2%. Payslips name both. No law fixes this split. Many Indian companies pay HRA of 40% or 50% of basic, because the income tax exemption limits use those rates; the portal keeps the total at 10% so that nobody's pay changes. The rates are `ALLOWANCE_RATE` and `HRA_PART` in `server/statutory.mjs`.
+- **Keep proof.** Salary agreements should name HRA and conveyance too. An allowance with any other name counts as wages, and PF would then be underpaid.
 - **The half rule.** If allowances and other excluded pay come to more than half of the total, the law adds the excess back to wages. The default 10% never reaches that. If HR raises an allowance above basic on a payslip, HR must correct PF and ESI by hand.
 - **To change it:** `statutoryWages` in `server/statutory.mjs`, and `pensionByDefault` in `client/src/pages/EmployeeForm.jsx`.
 

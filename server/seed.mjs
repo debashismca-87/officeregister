@@ -15,6 +15,7 @@ import {
   pensionEligible,
   professionalTax,
   providentFund,
+  splitAllowances,
   statutoryWages
 } from './statutory.mjs';
 
@@ -433,8 +434,8 @@ export function seedAll(db) {
       INSERT INTO payroll
         (employee_id, month, basic_salary, allowances, bonus, arrears, pf, esi, professional_tax, tds,
          other_deductions, deductions, net_pay, status, processed_at, payment_date,
-         employer_eps, employer_epf, employer_edli, employer_admin, employer_esi)
-      VALUES (?, ?, ?, ?, 0, 0, ?, 0, ?, 0, 0, ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, 0)
+         employer_eps, employer_epf, employer_edli, employer_admin, employer_esi, hra, conveyance)
+      VALUES (?, ?, ?, ?, 0, 0, ?, 0, ?, 0, 0, ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `);
     for (const month of [prevPrevMonth, prevMonth]) {
       const end = monthBounds(month).end;
@@ -443,6 +444,7 @@ export function seedAll(db) {
         if (emp.joining_date > end) continue;
         const basic = emp.monthly_salary;
         const allowances = defaultAllowances(basic);
+        const { hra, conveyance } = splitAllowances(allowances);
         const gross = basic + allowances;
         const pf = emp.pf_enabled ? providentFund(statutoryWages(basic), month) : 0;
         const company = emp.pf_enabled
@@ -453,7 +455,7 @@ export function seedAll(db) {
         const net = round2(gross - deductions);
         insertPayroll.run(
           emp.id, month, basic, allowances, pf, pt, deductions, net, `${end} 16:30:00`, end,
-          company.eps, company.epf, company.edli, company.admin
+          company.eps, company.epf, company.edli, company.admin, hra, conveyance
         );
       }
     }

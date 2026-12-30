@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
 import MonthPicker from '../components/MonthPicker.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Avatar,
@@ -404,7 +405,7 @@ function PayrollRegister() {
             </div>
           ) : (
             <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-              <table className="table">
+              <CardTable>
                 <thead>
                   <tr>
                     <th>Employee</th>
@@ -494,7 +495,7 @@ function PayrollRegister() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </CardTable>
             </div>
           )}
           {hasRows ? <Deposits month={month} deposits={data.deposits} /> : null}
@@ -635,7 +636,7 @@ function Deposits({ month, deposits }) {
         <span className="panel-caption">PF and ESI are due by {formatDate(due)}</span>
       </div>
       <div className="panel-body flush">
-        <table className="table">
+        <CardTable dense>
           <thead>
             <tr>
               <th>Account</th>
@@ -659,7 +660,7 @@ function Deposits({ month, deposits }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </CardTable>
       </div>
       <div className="panel-foot">
         <p className="field-hint">
@@ -1079,7 +1080,7 @@ function MyPayslips() {
         </div>
       ) : (
         <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-          <table className="table">
+          <CardTable>
             <thead>
               <tr>
                 <th>Month</th>
@@ -1122,7 +1123,7 @@ function MyPayslips() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </CardTable>
         </div>
       )}
 

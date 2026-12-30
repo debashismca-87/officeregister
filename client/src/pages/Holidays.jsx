@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CalendarDays, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useToast } from '../toast.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Badge,
@@ -227,7 +228,7 @@ export default function Holidays() {
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <CardTable>
             <thead>
               <tr>
                 <th>Date</th>
@@ -275,7 +276,7 @@ export default function Holidays() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </CardTable>
         </div>
       )}
 

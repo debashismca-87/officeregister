@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { api } from '../api.js';
 import { useToast } from '../toast.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Avatar,
@@ -101,7 +102,7 @@ export default function Onboarding() {
         </div>
       ) : (
         <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-          <table className="table">
+          <CardTable>
             <thead>
               <tr>
                 <th>Employee</th>
@@ -172,7 +173,7 @@ export default function Onboarding() {
                 );
               })}
             </tbody>
-          </table>
+          </CardTable>
         </div>
       )}
 

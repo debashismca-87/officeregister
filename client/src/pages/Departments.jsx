@@ -3,6 +3,7 @@ import { Building2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   ConfirmDialog,
@@ -134,7 +135,7 @@ export default function Departments() {
         </div>
       ) : departments ? (
         <div className="table-wrap">
-          <table className="table">
+          <CardTable>
             <thead>
               <tr>
                 <th>Department</th>
@@ -190,7 +191,7 @@ export default function Departments() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </CardTable>
         </div>
       ) : null}
 

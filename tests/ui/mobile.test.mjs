@@ -53,14 +53,20 @@ async function open(path) {
   browser.run(['open', `${server.baseUrl}${path}`]);
   await wait(settled);
 }
+const tooWide = [];
+function measure(path) {
+    const width = browser.evalJson('document.documentElement.scrollWidth');
+    if (width > 376) tooWide.push(`${path} ${width}`);
+    const cut = browser.evalJson(`[...document.querySelectorAll('.table-wrap, .table-scroll')].filter((e) => e.scrollWidth > e.clientWidth + 1).length`);
+    if (cut) tooWide.push(`${path} has a table that is cut off`);
+}
 async function fits(paths) {
-  const wide = [];
+  tooWide.length = 0;
   for (const path of paths) {
     await open(path);
-    const width = browser.evalJson('document.documentElement.scrollWidth');
-    if (width > 376) wide.push(`${path} ${width}`);
+    measure(path);
   }
-  return wide;
+  return tooWide;
 }
 
 try {
@@ -79,27 +85,50 @@ try {
   check('the leave form and its button fit the screen', browser.evalJson(reachable(`document.querySelector('button[form=apply-leave-form]')`)));
   await open('/payroll');
   const slip = `document.querySelector('tbody tr td:last-child button')`;
-  check('payslip buttons are in reach without scrolling the table', browser.evalJson(reachable(slip)));
+  check('payslips are cards with the column name on each value', browser.evalJson(`(() => { const td = document.querySelector('tbody td:nth-child(2)'); return td.dataset.label === 'Basic salary' && getComputedStyle(td, '::before').content.includes('Basic salary') && getComputedStyle(document.querySelector('thead')).display === 'none'; })()`));
+  check('payslip buttons are in reach', browser.evalJson(reachable(slip)));
   browser.evalJson(`(() => { ${slip}.click(); return true; })()`);
   await wait(`Boolean(document.querySelector('dialog[open]'))`);
   check('a payslip fits the screen', browser.evalJson(`(() => { const d = document.querySelector('dialog[open]').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && d.bottom <= innerHeight; })()`));
 
   // Administrator
   await signIn('admin@chakraborty.in', 'Admin@123');
-  wide = await fits(['/dashboard', '/employees', '/employees/1', '/employees/new', '/onboarding', '/departments', '/holidays', '/payroll', '/reports', '/users']);
+  wide = await fits(['/dashboard', '/employees', '/employees/1', '/employees/new', '/onboarding', '/departments', '/holidays', '/payroll', '/users']);
+  await open('/payroll');
+  browser.evalJson(`(() => { document.querySelector('[aria-label="Previous month"]').click(); return true; })()`);
+  await wait(`Boolean(document.querySelector('.cards tbody tr'))`);
+  measure('payroll of last month');
+  if (process.env.SHOT) browser.run(['screenshot', `${process.env.SHOT}/w-pay.png`]);
+  await open('/reports');
+  for (const tab of browser.evalJson(`[...document.querySelectorAll('[role=tab]')].map((t) => t.textContent)`)) {
+    browser.evalJson(`(() => { [...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === ${JSON.stringify(tab)}).click(); return true; })()`);
+    await wait(`Boolean(document.querySelector('.content table')) && ${settled}`);
+    measure(`report ${tab}`);
+    if (process.env.SHOT) browser.run(['screenshot', `${process.env.SHOT}/w-${tab}.png`]);
+  }
   check('administrator pages fit a phone', wide.length === 0, wide.join(', '));
-  browser.evalJson(`(() => { document.querySelector('[aria-label="Open navigation"]').click(); return true; })()`);
+  check('the bottom menu is in reach', browser.evalJson(reachable(`document.querySelector('.bottom-nav a[href="/attendance"]')`)));
+  await press('More', `document.querySelector('.bottom-nav')`);
   await wait(reachable(`document.querySelector('.sidebar a[href="/leave"]')`));
   browser.evalJson(`(() => { document.querySelector('.sidebar a[href="/leave"]').click(); return true; })()`);
   check('the menu opens a page and closes', await wait(`location.pathname === '/leave' && !document.querySelector('.sidebar.open')`));
   await wait(`Boolean(${button('Review')})`);
-  check('leave can be reviewed without scrolling the table', browser.evalJson(reachable(button('Review'))));
+  check('leave can be reviewed', browser.evalJson(reachable(button('Review'))));
   await press('Review');
   check('Approve is in reach', await wait(reachable(button('Approve', `document.querySelector('dialog[open]')`))));
   await open('/attendance');
-  await wait(`Boolean(document.querySelector('thead .is-today'))`);
-  check('the attendance register opens at today', await wait(`(() => { const t = document.querySelector('thead .is-today').getBoundingClientRect(); return t.left >= 132 && t.right <= innerWidth; })()`));
-  if (process.env.SHOT) for (const p of ['attendance', 'leave', 'employees', 'users']) { await open('/' + p); browser.run(['screenshot', `${process.env.SHOT}/n-${p}.png`]); }
+  await wait(`Boolean(document.querySelector('.day-row'))`);
+  check('attendance opens with the list for today', browser.evalJson(`document.querySelector('.day-nav').textContent.startsWith('Today') && !document.querySelector('.att-table').checkVisibility()`));
+  browser.evalJson(`(() => { document.querySelector('.day-row').click(); return true; })()`);
+  await wait(`Boolean(document.querySelector('#att-status'))`);
+  check('one tap opens the entry, with Save in reach', browser.evalJson(reachable(`document.querySelector('dialog[open] button[form=attendance-form]')`)));
+  await open('/attendance');
+  await press('Whole month');
+  check('the month register opens at today', await wait(`(() => { const t = document.querySelector('thead .is-today').getBoundingClientRect(); return t.left >= 132 && t.right <= innerWidth; })()`));
+  const manifest = await fetch(`${server.baseUrl}/manifest.webmanifest`).then((r) => r.json());
+  const icons = await Promise.all(manifest.icons.map((icon) => fetch(server.baseUrl + icon.src).then((r) => r.headers.get('content-type'))));
+  check('phones can install the portal', manifest.display === 'standalone' && icons.every((type) => type === 'image/png'), icons.join());
+  if (process.env.SHOT) for (const p of ['attendance', 'leave', 'employees', 'dashboard']) { await open('/' + p); browser.run(['screenshot', `${process.env.SHOT}/n-${p}.png`]); }
 } catch (err) {
   failures += 1;
   console.error('UI TEST ERROR:', err.message);

@@ -6,6 +6,7 @@ import {
   addDaysStr,
   currentMonth,
   formatLongDate,
+  formatWeekday,
   shortMonthName,
   toLocalDate,
   todayStr
@@ -62,6 +63,13 @@ export default function LeaveCalendar() {
   const holidaysByDate = useMemo(() => new Map(holidays.map((h) => [h.date, h])), [holidays]);
   const cells = useMemo(() => buildGrid(month), [month]);
 
+  const monthIsEmpty = !cells.some(
+    (cell) =>
+      cell.inMonth &&
+      (holidaysByDate.has(cell.date) ||
+        (leaves || []).some((leave) => leave.start_date <= cell.date && leave.end_date >= cell.date))
+  );
+
   if (error && !leaves) return <ErrorBlock message={error} onRetry={() => setReloadKey((n) => n + 1)} />;
   if (loading && !leaves) return <LoadingBlock label="Loading leave calendar" />;
 
@@ -92,11 +100,12 @@ export default function LeaveCalendar() {
                 role="gridcell"
                 className={`cal-cell${cell.inMonth ? '' : ' is-out'}${cell.weekend ? ' is-weekend' : ''}${
                   cell.isToday ? ' is-today' : ''
-                }${holiday ? ' is-holiday' : ''}`}
+                }${holiday ? ' is-holiday' : ''}${holiday || dayLeaves.length || cell.isToday ? '' : ' is-empty'}`}
                 aria-label={`${formatLongDate(cell.date)}${holiday ? `, ${holiday.name}` : ''}`}
               >
                 <div className="cal-cell-head">
                   <span className="cal-day-num">{Number(cell.date.slice(8))}</span>
+                  <span className="cal-day-name phone-only">{formatWeekday(cell.date)}</span>
                   {cell.isToday ? <span className="cal-today-tag">Today</span> : null}
                 </div>
                 {holiday ? (
@@ -105,12 +114,12 @@ export default function LeaveCalendar() {
                   </span>
                 ) : null}
                 <div className="cal-leaves">
-                  {dayLeaves.slice(0, 4).map((leave) => (
+                  {dayLeaves.map((leave, index) => (
                     <span
                       key={`${leave.id}-${cell.date}`}
                       className={`cal-chip cal-chip-${leave.status === 'Approved' ? 'approved' : 'pending'}${
                         leave.half_day ? ' cal-chip-half' : ''
-                      }`}
+                      }${index > 3 ? ' phone-only' : ''}`}
                       title={`${leave.first_name} ${leave.last_name} · ${leave.leave_type} leave${
                         leave.half_day ? ' (half day)' : ''
                       } · ${leave.status}`}
@@ -120,7 +129,7 @@ export default function LeaveCalendar() {
                     </span>
                   ))}
                   {dayLeaves.length > 4 ? (
-                    <span className="cal-more" title={`${dayLeaves.length - 4} more`}>
+                    <span className="cal-more not-phone" title={`${dayLeaves.length - 4} more`}>
                       +{dayLeaves.length - 4} more
                     </span>
                   ) : null}
@@ -129,6 +138,8 @@ export default function LeaveCalendar() {
             );
           })}
         </div>
+
+        {monthIsEmpty ? <p className="day-empty phone-only">No leave or holidays this month.</p> : null}
 
         <div className="calendar-legend">
           <span>

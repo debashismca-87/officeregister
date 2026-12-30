@@ -7,6 +7,7 @@ import { useToast } from '../toast.jsx';
 import LeaveBalances from '../components/LeaveBalances.jsx';
 import ApplyLeaveModal from '../components/ApplyLeaveModal.jsx';
 import LeaveCalendar from '../components/LeaveCalendar.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Avatar,
@@ -195,7 +196,7 @@ function LeaveApprovals() {
             </div>
           ) : (
             <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-              <table className="table">
+              <CardTable>
                 <thead>
                   <tr>
                     <th>Employee</th>
@@ -281,7 +282,7 @@ function LeaveApprovals() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </CardTable>
             </div>
           )}
         </>
@@ -556,7 +557,7 @@ function MyLeave() {
                 />
               ) : (
                 <div className="table-scroll">
-                  <table className="table">
+                  <CardTable>
                     <thead>
                       <tr>
                         <th>Type</th>
@@ -612,7 +613,7 @@ function MyLeave() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </CardTable>
                 </div>
               )}
             </div>

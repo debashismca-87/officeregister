@@ -3,6 +3,7 @@ import { Download } from 'lucide-react';
 import { api } from '../api.js';
 import { useToast } from '../toast.jsx';
 import MonthPicker from '../components/MonthPicker.jsx';
+import CardTable from '../components/CardTable.jsx';
 import { Badge, EmptyState, ErrorBlock, LoadingBlock, PageHeader, StatusBadge } from '../ui.jsx';
 import {
   currentMonth,
@@ -168,7 +169,7 @@ function HeadcountReport() {
           </div>
           <div className="panel-body flush">
             <div className="table-scroll">
-              <table className="table">
+              <CardTable dense>
                 <thead>
                   <tr>
                     <th>Department</th>
@@ -187,7 +188,7 @@ function HeadcountReport() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </CardTable>
             </div>
           </div>
         </section>
@@ -354,7 +355,7 @@ function AttendanceReport() {
         </div>
       ) : (
         <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-          <table className="table">
+          <CardTable dense>
             <thead>
               <tr>
                 <th>Employee</th>
@@ -392,7 +393,7 @@ function AttendanceReport() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </CardTable>
         </div>
       )}
     </>
@@ -476,7 +477,7 @@ function LeaveReport() {
       </div>
 
       <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-        <table className="table">
+        <CardTable dense>
           <thead>
             <tr>
               <th>Employee</th>
@@ -517,7 +518,7 @@ function LeaveReport() {
               <td className="num">{rows.reduce((sum, row) => sum + row.pending, 0)}</td>
             </tr>
           </tfoot>
-        </table>
+        </CardTable>
       </div>
     </>
   );
@@ -655,7 +656,7 @@ function PayrollReport() {
             </div>
             <div className="panel-body flush">
               <div className="table-scroll">
-                <table className="table">
+                <CardTable dense>
                   <thead>
                     <tr>
                       <th>Employee</th>
@@ -702,7 +703,7 @@ function PayrollReport() {
                       <td />
                     </tr>
                   </tfoot>
-                </table>
+                </CardTable>
               </div>
             </div>
           </section>
@@ -775,7 +776,7 @@ function ActivityReport() {
         </div>
       ) : (
         <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-          <table className="table">
+          <CardTable>
             <thead>
               <tr>
                 <th>Time</th>
@@ -803,7 +804,7 @@ function ActivityReport() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </CardTable>
         </div>
       )}
     </>

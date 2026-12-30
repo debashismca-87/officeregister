@@ -190,7 +190,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 
 ## Known limitations of this test setup
 
-- Ten browser test files (72 checks) run through `agent-browser`. CI installs it and runs them, but the workflow has not run yet because the repository has no remote.
+- Ten browser test files (77 checks) run through `agent-browser`. CI installs it and runs them, but the workflow has not run yet because the repository has no remote.
 - The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
 - Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 100/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
 - Note the per-IP login limit is exercised at the very end of the API suite (it temporarily blocks the test client's IP for logins).

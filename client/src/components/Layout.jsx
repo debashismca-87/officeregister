@@ -57,6 +57,10 @@ function buildNav(role, employmentAccess) {
   return items;
 }
 
+/** The bar at the bottom of a phone: the pages used every day, and the full menu when there are more. */
+const BAR_PATHS = ['/dashboard', '/employees', '/attendance', '/leave'];
+const BAR_LABELS = { '/dashboard': 'Home', '/attendance': 'Attendance' };
+
 export default function Layout() {
   const { user, employee, logout } = useAuth();
   const navigate = useNavigate();
@@ -82,6 +86,7 @@ export default function Layout() {
 
   const isAlumni = user.employmentAccess === 'alumni';
   const navItems = buildNav(user.role, user.employmentAccess);
+  const barItems = navItems.length > 5 ? navItems.filter((item) => BAR_PATHS.includes(item.to)) : navItems;
   const firstName = employee?.first_name || user.name.split(' ')[0];
   const lastName = employee?.last_name || user.name.split(' ').slice(1).join(' ');
   const displayName = employee ? `${employee.first_name} ${employee.last_name}` : user.name;
@@ -178,6 +183,24 @@ export default function Layout() {
           </main>
         </div>
       </div>
+
+      <nav className="bottom-nav" aria-label="Quick navigation">
+        {barItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink key={item.to} to={item.to} className={({ isActive }) => `bottom-item${isActive ? ' active' : ''}`}>
+              <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
+              <span>{BAR_LABELS[item.to] || item.label}</span>
+            </NavLink>
+          );
+        })}
+        {barItems.length < navItems.length ? (
+          <button type="button" className="bottom-item" onClick={() => setOpen(true)} aria-expanded={open}>
+            <Menu size={20} strokeWidth={1.8} aria-hidden="true" />
+            <span>More</span>
+          </button>
+        ) : null}
+      </nav>
 
       <CommandPalette navItems={navItems} />
     </>

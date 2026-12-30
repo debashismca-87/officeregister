@@ -5,6 +5,7 @@ import { api, apiDownload, saveBlob } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
 import { forgetPhotos } from '../photos.js';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Avatar,
@@ -555,7 +556,7 @@ export default function EmployeeDetail() {
               />
             ) : (
               <div className="table-scroll">
-                <table className="table">
+                <CardTable>
                   <thead>
                     <tr>
                       <th>Type</th>
@@ -590,7 +591,7 @@ export default function EmployeeDetail() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </CardTable>
               </div>
             )}
           </div>

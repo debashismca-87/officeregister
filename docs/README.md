@@ -16,7 +16,7 @@ This folder contains the complete documentation for the Chakraborty Enterprise e
 | [Email](./email.md) | Resend or SMTP: what is sent, settings, how to check it |
 | [Deploy to a cloud server](./deploy.md) | Ubuntu server, HTTPS, automatic start, backups, updates |
 | [Accounting rules](./accounting-rules.md) | PF, ESI and professional tax: rules, sources, and what to confirm before filing |
-| [Testing & CI](./testing.md) | API integration suite (523 checks), agent-browser UI regression tests (72 checks), CI workflow, manual QA checklist |
+| [Testing & CI](./testing.md) | API integration suite (523 checks), agent-browser UI regression tests (77 checks), CI workflow, manual QA checklist |
 | [UI & design](./ui-design.md) | Product UI conventions, design tokens, responsive behavior, print, accessibility, design check status |
 | [Troubleshooting](./troubleshooting.md) | Common problems and fixes (ports, Node version, rate limit, locked payroll, migrations, uploads, backups) |
 

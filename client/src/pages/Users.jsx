@@ -3,6 +3,7 @@ import { Pencil, Plus } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Badge,
@@ -85,7 +86,7 @@ export default function Users() {
         </div>
       ) : (
         <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-          <table className="table">
+          <CardTable>
             <thead>
               <tr>
                 <th>User</th>
@@ -145,7 +146,7 @@ export default function Users() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </CardTable>
         </div>
       )}
 

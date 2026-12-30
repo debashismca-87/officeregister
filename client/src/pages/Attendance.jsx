@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
+import DayRegister from '../components/DayRegister.jsx';
 import CheckInCard from '../components/CheckInCard.jsx';
 import MonthPicker from '../components/MonthPicker.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Avatar,
@@ -76,6 +78,15 @@ function AttendanceRegister() {
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [cell, setCell] = useState(null);
+  // Phones start with one day; the month grid is a tap away. CSS decides which one is visible.
+  const [phoneView, setPhoneView] = useState('day');
+  const [pickedDay, setPickedDay] = useState(todayStr());
+  const day = pickedDay.startsWith(month) ? pickedDay : month === currentMonth() ? todayStr() : `${month}-01`;
+
+  function pickDay(date) {
+    setPickedDay(date);
+    setMonth(date.slice(0, 7));
+  }
 
   useEffect(() => {
     let active = true;
@@ -132,7 +143,7 @@ function AttendanceRegister() {
     const box = scrollRef.current;
     const cellOfToday = box?.querySelector('thead .is-today');
     if (cellOfToday) box.scrollLeft += cellOfToday.getBoundingClientRect().right - box.getBoundingClientRect().right + 1;
-  }, [month, isLoaded]);
+  }, [month, isLoaded, phoneView]);
 
   const isFirstLoad = !current && !error;
 
@@ -155,13 +166,40 @@ function AttendanceRegister() {
       ) : employees && records ? (
         <>
           {error ? <Alert>{error}</Alert> : null}
-          <div className="att-toolbar">
+          <div className="segmented phone-only att-views" role="group" aria-label="Attendance view">
+            {['day', 'month'].map((view) => (
+              <button
+                key={view}
+                type="button"
+                className={`segmented-btn${phoneView === view ? ' active' : ''}`}
+                aria-pressed={phoneView === view}
+                onClick={() => setPhoneView(view)}
+              >
+                {view === 'day' ? 'One day' : 'Whole month'}
+              </button>
+            ))}
+          </div>
+          {phoneView === 'day' ? (
+            <div className="phone-only">
+              <DayRegister
+                date={day}
+                onDate={pickDay}
+                employees={employees}
+                recordMap={recordMap}
+                loading={loading}
+                onPick={setCell}
+              />
+            </div>
+          ) : null}
+          <div className={`att-toolbar${phoneView === 'day' ? ' not-phone' : ''}`}>
             <AttendanceLegend />
             <span className="filter-count" role="status">
               {loading ? 'Updating…' : `${employees.length} employees · ${formatMonth(month)}`}
             </span>
           </div>
-          <div className={`table-wrap attendance-panel${loading ? ' is-loading' : ''}`}>
+          <div
+            className={`table-wrap attendance-panel${loading ? ' is-loading' : ''}${phoneView === 'day' ? ' not-phone' : ''}`}
+          >
             <div className="attendance-scroll" ref={scrollRef}>
               <table className="att-table">
                 <thead>
@@ -510,7 +548,7 @@ function MyAttendance() {
                 />
               ) : (
                 <div className="table-scroll">
-                  <table className="table">
+                  <CardTable>
                     <thead>
                       <tr>
                         <th>Date</th>
@@ -544,7 +582,7 @@ function MyAttendance() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </CardTable>
                 </div>
               )}
             </div>

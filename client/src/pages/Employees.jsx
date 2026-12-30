@@ -13,6 +13,7 @@ import {
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
+import CardTable from '../components/CardTable.jsx';
 import {
   Alert,
   Avatar,
@@ -204,6 +205,30 @@ export default function Employees() {
           <option value="On Leave">On Leave</option>
           <option value="Resigned">Resigned</option>
         </select>
+        <select
+          className="input filter-select phone-only"
+          aria-label="Sort employees"
+          value={`${sortBy}:${sortDir}`}
+          onChange={(event) => {
+            const [field, dir] = event.target.value.split(':');
+            updateParams({ sortBy: field, sortDir: dir });
+          }}
+        >
+          {[
+            ['name', 'Name', 'A–Z', 'Z–A'],
+            ['department', 'Department', 'A–Z', 'Z–A'],
+            ['joining', 'Joined', 'oldest', 'newest'],
+            ['status', 'Status', 'A–Z', 'Z–A'],
+            ['salary', 'Salary', 'lowest', 'highest']
+          ].flatMap(([field, label, up, down]) => [
+            <option key={field} value={`${field}:asc`}>
+              Sort: {label}, {up}
+            </option>,
+            <option key={`${field}-desc`} value={`${field}:desc`}>
+              Sort: {label}, {down}
+            </option>
+          ])}
+        </select>
         {hasFilters ? (
           <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
             Clear filters
@@ -244,7 +269,7 @@ export default function Employees() {
       ) : data ? (
         <>
           <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
-            <table className="table">
+            <CardTable>
               <thead>
                 <tr>
                   <SortHeader label="Employee" field="name" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
@@ -318,7 +343,7 @@ export default function Employees() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </CardTable>
           </div>
 
           <nav className="pager" aria-label="Employee pages">

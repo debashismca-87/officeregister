@@ -444,9 +444,9 @@ export function seedAll(db) {
         const basic = emp.monthly_salary;
         const allowances = defaultAllowances(basic);
         const gross = basic + allowances;
-        const pf = emp.pf_enabled ? providentFund(statutoryWages(basic, allowances), month) : 0;
+        const pf = emp.pf_enabled ? providentFund(statutoryWages(basic), month) : 0;
         const company = emp.pf_enabled
-          ? employerProvidentFund(statutoryWages(basic, allowances), month, Boolean(emp.eps_enabled))
+          ? employerProvidentFund(statutoryWages(basic), month, Boolean(emp.eps_enabled))
           : { eps: 0, epf: 0, edli: 0, admin: 0 };
         const pt = emp.pt_enabled ? professionalTax(gross, month) : 0;
         const deductions = pf + pt;

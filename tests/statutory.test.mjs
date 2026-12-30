@@ -40,7 +40,7 @@ for (const [basic, month, pf] of [
   same(`PF on ${basic} wages in ${month}`, providentFund(basic, month), pf);
 }
 
-same('allowances count as PF and ESI wages', statutoryWages(20000, 2000), 22000);
+same('HRA and conveyance do not count as PF and ESI wages', statutoryWages(20000), 20000);
 
 // EPFO's own FAQ table (question 13) for October 2026: [wages, EPS, EPF, EDLI, administration].
 for (const [wages, eps, epf, charge] of [
@@ -52,8 +52,8 @@ for (const [wages, eps, epf, charge] of [
 same('without pension membership the whole 12% goes to EPF', JSON.stringify(employerProvidentFund(35000, '2026-10', false)),
   JSON.stringify({ eps: 0, epf: 3000, edli: 125, admin: 125 }));
 same('employer PF used the 15,000 limit in September 2026', employerProvidentFund(35000, '2026-09', true).eps, 1250);
-same('pension membership is allowed at 25,000 wages', pensionEligible(22727), true);
-same('pension membership stops above 25,000 wages', pensionEligible(22728), false);
+same('pension membership is allowed at 25,000 wages', pensionEligible(25000), true);
+same('pension membership stops above 25,000 wages', pensionEligible(25001), false);
 
 const esi = (wages, fullWages = wages, paidDays = 30) => esiShares({ wages, fullWages, paidDays }).employee;
 const both = (options) => Object.values(esiShares({ paidDays: 30, ...options })).join('/');

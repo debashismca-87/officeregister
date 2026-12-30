@@ -108,7 +108,7 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
   - `allowances = round(basic × 0.10)`
   - `bonus = 0`, `arrears = 0`, `tds = 0`, `other_deductions = 0`
   - `pf` = if `pf_enabled`: `round(min(basic, limit) × 0.12)` else 0. The limit is 25,000 from October 2026 (at most 3,000) and 15,000 before (at most 1,800). September 2026 changed limit on the 17th; HR works out that split by hand
-  - PF and ESI wages = `basic + allowances` (Q12)
+  - PF and ESI wages = `basic`; the allowance is HRA or conveyance and does not count (Q12)
   - `esi` = if `esi_enabled` and full-month wages `<= 21000`, or ESI was paid earlier in the same contribution period: 0.75% of the wages earned, rounded **up**; else 0. Also 0 when the average is ₹176 a day or less. Bonus is not counted
   - `professional_tax` = if `pt_enabled`: the West Bengal slab for `basic + allowances + bonus`. From October 2026: up to 20,000 nil; 30,000 → 100; 50,000 → 140; 1,00,000 → 170; above → 208. Earlier months: 10,000 nil; 15,000 → 110; 25,000 → 130; 40,000 → 150; above → 200
   - Editing a bonus does not change professional tax automatically; HR checks the slab
@@ -258,8 +258,8 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 | Leave entitlements | Casual 12, Sick 10, Earned 15, Comp Off/Unpaid uncapped | util.mjs |
 | Late threshold | `09:45` | util.mjs |
 | Overtime threshold | `18:30` | util.mjs |
-| PF | 12% of basic plus allowances up to 25000 (15000 before October 2026) | statutory.mjs |
-| ESI | 0.75% of earned basic plus allowances, rounded up, when enabled and full-month wages ≤ 21000 or already covered this period | statutory.mjs |
+| PF | 12% of basic up to 25000 (15000 before October 2026) | statutory.mjs |
+| ESI | 0.75% of earned basic, rounded up, when enabled and full-month basic ≤ 21000 or already covered this period | statutory.mjs |
 | Professional tax | West Bengal slab on the month's gross, by month | statutory.mjs |
 | Payroll gross | basic + allowances + bonus (+ arrears for net) | payroll.mjs |
 | Payroll net | basic + allowances + bonus + arrears − (pf + esi + pt + tds + other) | payroll.mjs |

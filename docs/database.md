@@ -133,7 +133,7 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `bonus` | REAL DEFAULT 0 | editable |
 | `arrears` | REAL DEFAULT 0 | carried-forward amount; editable |
 | `pf` | REAL DEFAULT 0 | default 12% of basic up to ₹25,000 a month (₹15,000 before October 2026) when PF enabled |
-| `esi` | REAL DEFAULT 0 | default 0.75% of earned gross, rounded up, when enabled and full-month gross ≤ 21,000 |
+| `esi` | REAL DEFAULT 0 | default 0.75% of earned basic, rounded up, when enabled and full-month basic ≤ 21,000 |
 | `professional_tax` | REAL DEFAULT 0 | default from the West Bengal slab when enabled |
 | `tds` | REAL DEFAULT 0 | manual |
 | `other_deductions` | REAL DEFAULT 0 | manual |

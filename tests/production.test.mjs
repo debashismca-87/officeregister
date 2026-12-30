@@ -125,6 +125,7 @@ try {
   const member = await add({ monthly_salary: 20000 });
   const senior = await add({ monthly_salary: 60000 });
   const worker = await add({ monthly_salary: 15000, esi_enabled: true });
+  const nearLimit = await add({ monthly_salary: 20000, esi_enabled: true });
   check('pension membership is worked out from the salary', member.eps_enabled === 1 && senior.eps_enabled === 0, [member.eps_enabled, senior.eps_enabled]);
   res = await call('PUT', `/employees/${member.id}`, owner, { ...member, monthly_salary: 60000, eps_enabled: undefined });
   check('a raise does not end pension membership', res.data.employee?.eps_enabled === 1, res.data);
@@ -136,12 +137,14 @@ try {
   await call('POST', '/payroll/generate', hr, { month: '2027-04' });
   let data = await register('2027-04');
   let slip = slipFor(data, member);
-  check('PF counts the allowance: 12% of 22,000 on both sides', shares(slip).join() === '2640,1833,807,110,110', shares(slip));
-  check('the employer share is not taken from net pay', slip.net_pay === 22000 - 2640 - slip.professional_tax, slip.net_pay);
+  check('PF leaves out the allowance: 12% of 20,000 on both sides', shares(slip).join() === '2400,1666,734,100,100', shares(slip));
+  check('the employer share is not taken from net pay', slip.net_pay === 22000 - 2400 - slip.professional_tax, slip.net_pay);
   slip = slipFor(data, senior);
   check('someone who joined above the limit has no pension share', shares(slip).join() === '3000,0,3000,125,125', shares(slip));
   slip = slipFor(data, worker);
-  check('ESI has an employee and an employer share', slip.esi === 124 && slip.employer_esi === 537, [slip.esi, slip.employer_esi]);
+  check('ESI has an employee and an employer share', slip.esi === 113 && slip.employer_esi === 488, [slip.esi, slip.employer_esi]);
+  slip = slipFor(data, nearLimit);
+  check('an allowance does not push someone out of ESI', slip.esi === 150 && slip.employer_esi === 650, [slip.esi, slip.employer_esi]);
   const sum = (field) => data.rows.reduce((total, row) => total + row[field], 0);
   const { pf } = data.deposits;
   check(
@@ -150,12 +153,12 @@ try {
       pf.admin === Math.max(500, Math.round(sum('employer_admin'))),
     pf
   );
-  check('the ESI deposit adds up', data.deposits.esi.total === 124 + 537, data.deposits.esi);
+  check('the ESI deposit adds up', data.deposits.esi.total === 113 + 488 + 150 + 650, data.deposits.esi);
 
   await call('PUT', `/employees/${worker.id}`, owner, { ...worker, monthly_salary: 30000 });
   for (const month of ['2027-09', '2027-10']) await call('POST', '/payroll/generate', hr, { month });
   slip = slipFor(await register('2027-09'), worker);
-  check('after a raise ESI continues to the end of September', slip.esi === 248 && slip.employer_esi === 1073, [slip.esi, slip.employer_esi]);
+  check('after a raise ESI continues to the end of September', slip.esi === 225 && slip.employer_esi === 975, [slip.esi, slip.employer_esi]);
   slip = slipFor(await register('2027-10'), worker);
   check('and stops when the next period starts', slip.esi === 0 && slip.employer_esi === 0, [slip.esi, slip.employer_esi]);
 

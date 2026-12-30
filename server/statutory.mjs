@@ -35,11 +35,11 @@ const inForce = (list, month) => list.find((entry) => month >= entry.from);
 export const defaultAllowances = (basic) => Math.round(basic * ALLOWANCE_RATE);
 
 /**
- * Wages for PF and ESI under section 2(88) of the Code on Social Security, 2020 (Q12). Only listed
- * heads such as HRA and conveyance are left out, and the portal's allowance is not named as one of
- * them, so it counts. If the salary agreements call it HRA or conveyance, return `basic` here.
+ * Wages for PF and ESI under section 2(88) of the Code on Social Security, 2020 (Q12). The owner
+ * confirmed that the portal's allowance is HRA or conveyance, which that section leaves out. If a
+ * company pays more allowance than basic, the law adds part of it back: HR enters that by hand.
  */
-export const statutoryWages = (basic, allowances) => basic + allowances;
+export const statutoryWages = (basic) => basic;
 
 export function professionalTax(gross, month) {
   const { slabs } = inForce(PROFESSIONAL_TAX, month);
@@ -65,7 +65,7 @@ export function employerProvidentFund(wages, month, pensionMember) {
 
 /** Pension membership needs wages within the current limit on joining, or on 17 September 2026. */
 export function pensionEligible(monthlySalary) {
-  return statutoryWages(monthlySalary, defaultAllowances(monthlySalary)) <= PF_WAGE_LIMITS[0].limit;
+  return statutoryWages(monthlySalary) <= PF_WAGE_LIMITS[0].limit;
 }
 
 // Whole paise first: wages * 0.0075 can land just above a whole rupee and round up wrongly.

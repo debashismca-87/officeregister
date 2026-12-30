@@ -527,7 +527,7 @@ function PayrollRegister() {
           <li>Basic salary is the monthly salary, by calendar days for anyone who joins or leaves during the month.</li>
           <li>Approved unpaid leave and days marked Absent are deducted. Unmarked days are not.</li>
           <li>Allowances default to 10% of basic salary; bonus and arrears start at zero.</li>
-          <li>PF defaults to 12% of basic plus allowances, up to ₹25,000 (₹15,000 before October 2026). ESI is 0.75% rounded up when enabled and the full monthly pay is up to ₹21,000; after a raise it continues until the contribution period ends. Professional tax follows the West Bengal slab.</li>
+          <li>PF defaults to 12% of basic, up to ₹25,000 (₹15,000 before October 2026). ESI is 0.75% of basic, rounded up, when enabled and the full monthly basic is up to ₹21,000; after a raise it continues until the contribution period ends. Allowances are HRA or conveyance, so PF and ESI leave them out. Professional tax counts them and follows the West Bengal slab.</li>
           <li>The company's own PF and ESI shares are worked out too. They are not taken from anyone's pay.</li>
           <li>Everything can be adjusted per payslip before marking it processed or paid.</li>
         </ul>
@@ -837,7 +837,7 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
           <Field
             label="Allowances (₹)"
             htmlFor="slip-allowances"
-            hint="PF, ESI and professional tax are not updated when you change this."
+            hint="HRA or conveyance. Professional tax is not updated when you change this."
           >
             <input
               id="slip-allowances"

@@ -156,7 +156,7 @@ try {
     slip(joiner)
   );
   check('a part month does not bring someone above the ESI limit into ESI', slip(aboveEsi)?.esi === 0, slip(aboveEsi));
-  check('Q5 ESI is rounded up to the next rupee', slip(esiStaff)?.esi === 145, slip(esiStaff));
+  check('Q5 ESI is rounded up to the next rupee', slip(esiStaff)?.esi === 132, slip(esiStaff));
   check('Q5 no professional tax up to 20,000 gross', slip(esiStaff)?.professional_tax === 0, slip(esiStaff));
   check('Q5 professional tax follows the slab', slip(midEarner)?.professional_tax === 140, slip(midEarner));
   check(

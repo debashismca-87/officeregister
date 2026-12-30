@@ -70,11 +70,11 @@ function canChangePayslip(req, res, employeeId, action = 'edit') {
 function defaultAmounts(pay, month, bonus = 0) {
   const { employee, basic_salary: basic, monthly_salary: salary } = pay;
   const allowances = defaultAllowances(basic);
-  const wages = statutoryWages(basic, allowances);
+  const wages = statutoryWages(basic);
   const esi = employee.esi_enabled
     ? esiShares({
         wages,
-        fullWages: statutoryWages(salary, defaultAllowances(salary)),
+        fullWages: statutoryWages(salary),
         paidDays: pay.employed_days - pay.unpaid_days,
         covered: contributedThisEsiPeriod(employee.id, month)
       })

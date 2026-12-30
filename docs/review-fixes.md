@@ -15,7 +15,7 @@ Line numbers are from the review date and will move as you edit.
 
 ## Third review: 30 December 2026, 20:17 (commit eec7efc)
 
-**After the fixes (same evening):** R1 to R5, 3.1 to 3.3, 3.5, 3.6, 3.4, 4.1 to 4.8 and 5.2 to 5.4 are fixed. `npm test` runs 472 checks and `npm run test:ui` 53; all pass. The CI workflow has not run yet because there is no Git remote. The list at the end shows what only people can finish.
+**After the fixes (same evening):** R1 to R5, 3.1 to 3.3, 3.5, 3.6, 3.4, 4.1 to 4.8 and 5.2 to 5.4 are fixed. `npm test` runs 473 checks and `npm run test:ui` 53; all pass. The CI workflow has not run yet because there is no Git remote. The list at the end shows what only people can finish.
 
 **Result at review:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
 
@@ -434,7 +434,7 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 | Q9 | Who approves the owner's own leave and pay if there is only one owner? | **Answered:** the single active owner approves their own leave and pay (self-review, edit/delete/process/mark-paid own payslip, own salary/statutory flags) while they are the only active owner; if another active owner exists, self-approval stays blocked. Implemented with `isSoleActiveOwner` and the `soleOwner` session field. |
 | Q10 | May one owner deactivate another owner, which allows self-approval? | **Answered:** no. An owner cannot deactivate, demote or delete another owner; an owner gives up owner status themselves. The last active owner still cannot step down. |
 | Q11 | Should PF use the new wage limit? | **Answered:** yes, 25,000 (at most 3,000 a month) from October 2026; 15,000 before. The limit changed on 17 September 2026 under S.O. 5109(E), so HR works out September by hand. The gazette itself was not checked. |
-| Q12 | Does the 10% allowance count for PF and ESI, and what does the company pay? | **Settled from published rules, to be confirmed:** it counts, because the portal does not call it HRA or conveyance. Company shares are calculated and shown. See [Accounting rules](./accounting-rules.md). |
+| Q12 | Does the 10% allowance count for PF and ESI, and what does the company pay? | **Answered:** no. The allowance is HRA or conveyance, so PF and ESI use basic alone. Company shares are calculated and shown. See [Accounting rules](./accounting-rules.md). |
 
 ## What to keep
 
@@ -448,7 +448,7 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 
 - [x] Every Phase 1 and Phase 2 item is done and tested.
 - [x] The owner has answered Q1 to Q11.
-- [ ] The owner has confirmed what the 10% allowance is (Q12).
+- [x] The owner has confirmed what the 10% allowance is (Q12).
 - [ ] A qualified person has checked the first real payroll.
 - [x] `npm run build`, `npm test` and the browser tests pass.
 - [x] Migrations were tested on a copy of the existing database.

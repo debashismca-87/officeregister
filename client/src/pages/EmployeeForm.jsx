@@ -33,8 +33,8 @@ const EMPTY_FORM = {
   pt_enabled: true
 };
 
-/** Same rule as pensionEligible in server/statutory.mjs: basic plus the 10% allowance within the limit. */
-const pensionByDefault = (salary) => Number(salary) + Math.round(Number(salary) * 0.1) <= 25000;
+/** Same rule as pensionEligible in server/statutory.mjs: basic within the PF limit. */
+const pensionByDefault = (salary) => Number(salary) <= 25000;
 
 export default function EmployeeForm({ mode }) {
   const isEdit = mode === 'edit';
@@ -462,7 +462,7 @@ export default function EmployeeForm({ mode }) {
                         onChange={toggleFlag('eps_enabled')}
                         disabled={payLocked}
                       />
-                      <span>Pension member (EPS): not if PF wages were above ₹25,000 on joining, or from age 58</span>
+                      <span>Pension member (EPS): not if basic was above ₹25,000 on joining, or from age 58</span>
                     </label>
                   ) : null}
                   <label className="check-inline-item" htmlFor="esi_enabled">
@@ -473,7 +473,7 @@ export default function EmployeeForm({ mode }) {
                       onChange={toggleFlag('esi_enabled')}
                       disabled={payLocked}
                     />
-                    <span>ESI (0.75%, monthly pay up to ₹21,000)</span>
+                    <span>ESI (0.75%, monthly basic up to ₹21,000)</span>
                   </label>
                   <label className="check-inline-item" htmlFor="pt_enabled">
                     <input

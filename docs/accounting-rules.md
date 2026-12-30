@@ -4,17 +4,15 @@ How the portal works out provident fund (PF), ESI and professional tax, where ea
 
 These rules were settled from published sources, not by a licensed accountant. Have a qualified person check the first month's payroll and sign the PF and ESI filings.
 
-## Confirm this first: what the 10% allowance is
+## The 10% allowance is HRA or conveyance
 
-The portal pays an allowance of 10% of basic without saying what it is for. PF and ESI are due on "wages", which since 21 November 2025 means everything paid except a fixed list that includes house rent allowance (HRA), conveyance, overtime and commission ([section 2(88) explained by Taxmann](https://www.taxmann.com/post/blog/analysis-definition-of-wages-code-on-social-security)). An allowance that is not on the list counts.
+PF and ESI are due on "wages", which since 21 November 2025 means everything paid except a fixed list that includes house rent allowance (HRA), conveyance, overtime and commission ([section 2(88) explained by Taxmann](https://www.taxmann.com/post/blog/analysis-definition-of-wages-code-on-social-security)).
 
-So the portal counts it, for both PF and ESI (Q12). If your salary agreements call it HRA or conveyance, it should not count. Then change `statutoryWages` to return `basic`, and `pensionByDefault` in `client/src/pages/EmployeeForm.jsx` to match.
+The owner confirmed on 30 December 2026 that the portal's 10% allowance is HRA or conveyance (Q12). So PF and ESI are worked out on basic alone. Professional tax still counts the allowance.
 
-| Basic | Allowance | PF if it counts (now) | PF if it is HRA |
-|---|---|---|---|
-| 15,000 | 1,500 | 1,980 | 1,800 |
-| 20,000 | 2,000 | 2,640 | 2,400 |
-| 25,000 or more | any | 3,000 | 3,000 |
+- **Keep proof.** Salary agreements and payslips should name it HRA or conveyance. An allowance with any other name counts as wages, and PF would then be underpaid.
+- **The half rule.** If allowances and other excluded pay come to more than half of the total, the law adds the excess back to wages. The default 10% never reaches that. If HR raises an allowance above basic on a payslip, HR must correct PF and ESI by hand.
+- **To change it:** `statutoryWages` in `server/statutory.mjs`, and `pensionByDefault` in `client/src/pages/EmployeeForm.jsx`.
 
 ## Provident fund
 
@@ -37,7 +35,7 @@ So the portal counts it, for both PF and ESI (Q12). If your salary agreements ca
 |---|---|---|
 | Staff share | 0.75%, rounded up | [Taxguru, December 2026](https://taxguru.in/corporate-law/esi-contribution-salary-exceeds-rs-21-000-social-security-code.html), citing rule 19(1) of the Social Security (Central) Rules, 2026 |
 | Company share | 3.25%, rounded up separately | Same |
-| Limit | 21,000 of full monthly wages | Same, citing S.O. 6339(E) |
+| Limit | 21,000 of full monthly basic | Same, citing S.O. 6339(E) |
 | Raise above the limit | ESI continues on all wages until 30 September or 31 March | Same, citing S.O. 2351(E) |
 | Average of 176 a day or less | No staff share; the company still pays | [factoHR](https://factohr.com/esi-calculation/) and the ESIC site |
 
@@ -56,6 +54,6 @@ The portal does not create the EPFO return (ECR) or the ESIC return, and does no
 ## What HR enters by hand
 
 - ESI for people with disabilities (limit 25,000).
-- PF and ESI on arrears, and on allowances changed on a payslip.
+- PF and ESI on arrears, and when allowances are more than basic.
 - Income tax (TDS).
 - Overtime, gratuity and statutory bonus. The portal does not calculate these.

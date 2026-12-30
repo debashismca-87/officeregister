@@ -12,7 +12,7 @@
 
 ## Production suite
 
-**File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 44. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
+**File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 45. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
 
 ## Automated API integration suite
 
@@ -93,7 +93,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (472 API checks; date-independent via clock-relative test data)
+5. `npm test` (473 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -162,7 +162,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 - [ ] Departments: add/edit; delete disabled with count; admin delete blocked via API on populated department.
 - [ ] Attendance: month navigation; today column highlighted; weekend shading; future cells disabled; cell modal saves/corrects/clears; tooltip shows late/OT when applicable.
 - [ ] Leave: status tabs + counts; `?status=Pending` opens that tab; review modal approve (attendance becomes Leave/Half Day on working days; employee notified) and reject; on-behalf modal has Employee select; team calendar shows chips, holidays, today ring, legend.
-- [ ] Payroll: empty state → Generate modal → generated table with statutory defaults (Ishita/any employee: PF 12% of basic plus allowances, up to 3,000, PT by slab; Contract employee PF 0); edit modal live net; status Processed; Mark paid (N) confirm; locked state shows banner and disables actions; admin unlock; Export CSV downloads; paid row opens read-only with Print.
+- [ ] Payroll: empty state → Generate modal → generated table with statutory defaults (Ishita/any employee: PF 12% of basic up to 3,000, PT by slab; Contract employee PF 0); edit modal live net; status Processed; Mark paid (N) confirm; locked state shows banner and disables actions; admin unlock; Export CSV downloads; paid row opens read-only with Print.
 - [ ] Reports: all 5 tabs render; Attendance shows Late/Overtime/Attendance %; Payroll shows cost by department + register totals; Activity shows entries and entity filter; Export CSV works on each.
 - [ ] Portal users: add (must-change set), edit/deactivate, reset password sets Temp password badge, self-guard disables own role/active.
 - [ ] Notifications: bell opens panel; mark one read decreases badge; mark all read clears it; clicking a notification with a link navigates.

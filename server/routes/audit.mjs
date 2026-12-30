@@ -9,7 +9,9 @@ router.get('/', (req, res) => {
   const limit = Math.min(300, Math.max(1, parseInt(req.query.limit, 10) || 100));
   const entityType = String(req.query.entityType || '').trim();
 
-  const total = db.prepare('SELECT COUNT(*) AS c FROM audit_log').get().c;
+  const total = entityType
+    ? db.prepare('SELECT COUNT(*) AS c FROM audit_log WHERE entity_type = ?').get(entityType).c
+    : db.prepare('SELECT COUNT(*) AS c FROM audit_log').get().c;
   let items;
   if (entityType) {
     items = db

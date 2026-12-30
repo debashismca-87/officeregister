@@ -1,6 +1,6 @@
 import { db } from './db.mjs';
-import { countWorkdaysWithHolidays } from './calendar.mjs';
-import { LEAVE_ENTITLEMENTS, LEAVE_TYPES } from './util.mjs';
+import { countWorkdaysWithHolidays, isWorkingDay } from './calendar.mjs';
+import { LEAVE_ENTITLEMENTS, LEAVE_TYPES, isWeekend } from './util.mjs';
 
 /**
  * Q8: the leave days that fall in each calendar year, as { year: days }. The parts always add up
@@ -18,6 +18,53 @@ export function leaveDaysByYear({ start_date: start, end_date: end, days }) {
   }
   split[last] = left;
   return split;
+}
+
+/** The note written on attendance when leave is approved; only rows that still carry it are cleared. */
+export const approvalNote = (leave) =>
+  `Approved ${leave.leave_type.toLowerCase()} leave${leave.half_day ? ' (half day)' : ''}`;
+
+/**
+ * Call after a holiday on `date` was added, moved or removed. Pending and approved leave across
+ * that date gets its days counted again, and approved leave gains or loses its attendance mark.
+ * Returns how many leave requests changed.
+ */
+export function syncLeaveWithHoliday(date) {
+  const working = isWorkingDay(date);
+  const leaves = db
+    .prepare(
+      "SELECT * FROM leave_requests WHERE status IN ('Pending', 'Approved') AND start_date <= ? AND end_date >= ?"
+    )
+    .all(date, date);
+  // Moving a holiday can leave the day count as it was, so the attendance mark is checked on its own.
+  let changed = 0;
+  for (const leave of leaves) {
+    const days = leave.half_day ? (working ? 0.5 : 0) : countWorkdaysWithHolidays(leave.start_date, leave.end_date);
+    let changes = 0;
+    if (days !== Number(leave.days)) {
+      changes += db.prepare('UPDATE leave_requests SET days = ? WHERE id = ?').run(days, leave.id).changes;
+    }
+    if (leave.status === 'Approved' && !isWeekend(date)) changes += syncMark(leave, date, working);
+    if (changes > 0) changed += 1;
+  }
+  return changed;
+}
+
+/** Adds or clears the attendance mark of approved leave on one date. Returns the rows changed. */
+function syncMark(leave, date, working) {
+  const status = leave.half_day ? 'Half Day' : 'Leave';
+  if (working) {
+    return db
+      .prepare(
+        'INSERT INTO attendance (employee_id, date, status, notes) VALUES (?, ?, ?, ?) ON CONFLICT (employee_id, date) DO NOTHING'
+      )
+      .run(leave.employee_id, date, status, approvalNote(leave)).changes;
+  }
+  return db
+    .prepare(
+      'DELETE FROM attendance WHERE employee_id = ? AND date = ? AND status = ? AND notes = ? AND check_in IS NULL'
+    )
+    .run(leave.employee_id, date, status, approvalNote(leave)).changes;
 }
 
 export function getLeaveBalances(employeeId, year) {

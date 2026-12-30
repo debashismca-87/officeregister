@@ -12,3 +12,6 @@ if (!secret || !secret.trim()) {
   );
   process.exit(1);
 }
+if (secret.trim().length < 32) {
+  console.warn('JWT_SECRET is short. Use at least 32 random characters, or sign-in tokens could be forged.');
+}

@@ -4,4 +4,5 @@ server/data/*.db
 server/data/*.db-*
 server/data/backups/
 .env
+server/data/*.incoming
 *.log

@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import { createBrowser, requireAgentBrowser, scratchDbPath, startTestServer } from './helpers.mjs';
 
 // Owner decisions in the browser: payroll warnings and recalculation (Q3, Q4), cancelling
@@ -25,7 +26,7 @@ const now = new Date();
 const thisMonth = iso(now).slice(0, 7);
 const previousStart = iso(new Date(now.getFullYear(), now.getMonth() - 1, 1));
 
-const server = await startTestServer({ port: 4986, dbPath: scratchDbPath('ui-payroll-leave') });
+const server = await startTestServer({ port: 4989, dbPath: scratchDbPath('ui-payroll-leave') });
 
 async function call(method, uri, token, body) {
   const res = await fetch(`${server.baseUrl}/api${uri}`, {
@@ -59,9 +60,12 @@ try {
     reporting_manager_id: null, joining_date: previousStart, monthly_salary: 62000
   });
   await call('POST', '/payroll/generate', token, { month: thisMonth });
-  await call('POST', '/attendance/mark', token, {
-    employee_id: employee.id, date: firstWorking(new Date(now.getFullYear(), now.getMonth(), 1)), status: 'Absent'
-  });
+  // Written directly: early in a month the first working day can still be ahead, which the API refuses.
+  const database = new DatabaseSync(scratchDbPath('ui-payroll-leave'));
+  database
+    .prepare("INSERT INTO attendance (employee_id, date, status) VALUES (?, ?, 'Absent')")
+    .run(employee.id, firstWorking(new Date(now.getFullYear(), now.getMonth(), 1)));
+  database.close();
   const leaveDate = firstWorking(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7));
   const leave = await call('POST', '/leaves', token, {
     employee_id: employee.id, leave_type: 'Casual', start_date: leaveDate, end_date: leaveDate, reason: 'UI test'
@@ -82,6 +86,7 @@ try {
   // Payroll
   browser.run(['open', `${server.baseUrl}/payroll`]);
   check('payroll flags the payslip whose attendance changed', await wait(shows('1 payslip is out of date.')));
+  check('payroll shows what has to be deposited', browser.evalJson(shows('Company pays')) === true);
   browser.run(['click', '[aria-label="Open payslip for Testperson ' + template.last_name + '"]']);
   check('the payslip offers a recalculation', await wait(shows('Recalculating resets')));
   clickButton('Recalculate');

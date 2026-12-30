@@ -8,7 +8,11 @@
 
 **File:** `tests/owner-decisions.test.mjs` · **Run:** part of `npm test` · **Checks:** 52. Own server (:4995) and scratch database. Covers Q3 to Q8 and Q10.
 
-`tests/statutory.test.mjs` (31 checks, no server) covers the PF limit (Q11), the professional tax slab edges, the October 2026 change, and ESI rounding and limits (Q5).
+`tests/statutory.test.mjs` (50 checks, no server) covers both PF shares against the EPFO table (Q11, Q12), the professional tax slab edges, the October 2026 change, and ESI rounding, limits and contribution periods (Q5).
+
+## Production suite
+
+**File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 44. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
 
 ## Automated API integration suite
 
@@ -89,7 +93,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (409 API checks; date-independent via clock-relative test data)
+5. `npm test` (472 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -158,7 +162,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 - [ ] Departments: add/edit; delete disabled with count; admin delete blocked via API on populated department.
 - [ ] Attendance: month navigation; today column highlighted; weekend shading; future cells disabled; cell modal saves/corrects/clears; tooltip shows late/OT when applicable.
 - [ ] Leave: status tabs + counts; `?status=Pending` opens that tab; review modal approve (attendance becomes Leave/Half Day on working days; employee notified) and reject; on-behalf modal has Employee select; team calendar shows chips, holidays, today ring, legend.
-- [ ] Payroll: empty state → Generate modal → generated table with statutory defaults (Ishita/any employee: PF 12% of basic up to 3,000, PT by slab; Contract employee PF 0); edit modal live net; status Processed; Mark paid (N) confirm; locked state shows banner and disables actions; admin unlock; Export CSV downloads; paid row opens read-only with Print.
+- [ ] Payroll: empty state → Generate modal → generated table with statutory defaults (Ishita/any employee: PF 12% of basic plus allowances, up to 3,000, PT by slab; Contract employee PF 0); edit modal live net; status Processed; Mark paid (N) confirm; locked state shows banner and disables actions; admin unlock; Export CSV downloads; paid row opens read-only with Print.
 - [ ] Reports: all 5 tabs render; Attendance shows Late/Overtime/Attendance %; Payroll shows cost by department + register totals; Activity shows entries and entity filter; Export CSV works on each.
 - [ ] Portal users: add (must-change set), edit/deactivate, reset password sets Temp password badge, self-guard disables own role/active.
 - [ ] Notifications: bell opens panel; mark one read decreases badge; mark all read clears it; clicking a notification with a link navigates.
@@ -182,7 +186,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 
 ## Known limitations of this test setup
 
-- Seven browser regression tests (42 checks) cover paging, production login page, delete dialog, alumni payroll view (N6) and Profile documents upload date / stale error clearing (N9) and stale month data (4.6) via `agent-browser`, but they are not yet run in CI — review item 5.2 will add browser tests to CI. Other UI flows remain covered by the manual checklist above.
+- Eight browser test files (53 checks) run through `agent-browser`. CI installs it and runs them, but the workflow has not run yet because the repository has no remote.
 - The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
 - Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 100/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
 - Note the per-IP login limit is exercised at the very end of the API suite (it temporarily blocks the test client's IP for logins).

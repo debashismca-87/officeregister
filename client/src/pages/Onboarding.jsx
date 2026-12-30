@@ -127,7 +127,7 @@ export default function Onboarding() {
                           first={item.first_name}
                           last={item.last_name}
                           deptCode={item.department_code}
-                          photo={item.photo}
+                          photoOf={item.has_photo ? item.employee_id : null}
                         />
                         <div className="entity-text">
                           <span className="entity-name-plain">
@@ -288,7 +288,7 @@ function OnboardingDetailModal({ employeeId, onClose, onChanged }) {
               first={onboarding.first_name}
               last={onboarding.last_name}
               deptCode={onboarding.department_code}
-              photo={onboarding.photo}
+              photoOf={onboarding.has_photo ? onboarding.employee_id : null}
               size="lg"
             />
             <div>

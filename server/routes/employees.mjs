@@ -19,6 +19,7 @@ import {
   toNumber
 } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
+import { pensionEligible } from '../statutory.mjs';
 import { managerUserIds, notifyUsers } from '../notify.mjs';
 import { createOnboardingForEmployee } from '../onboarding-utils.mjs';
 
@@ -34,6 +35,15 @@ const EMPLOYEE_SELECT = `
   LEFT JOIN employees m ON m.id = e.reporting_manager_id
 `;
 
+// Photos can be 1 MB each, so lists leave them out.
+const LIST_COLUMNS = db
+  .prepare('PRAGMA table_info(employees)')
+  .all()
+  .filter((column) => column.name !== 'photo')
+  .map((column) => `e.${column.name}`)
+  .join(', ');
+const EMPLOYEE_LIST_SELECT = EMPLOYEE_SELECT.replace('e.*', `${LIST_COLUMNS}, e.photo IS NOT NULL AS has_photo`);
+
 /** Reads a yes/no value from JSON or CSV: 1 or 0, the fallback when blank, null when unrecognised. */
 const toFlag = (value, fallback = 1) => {
   if (value === undefined || value === null) return fallback;
@@ -44,7 +54,7 @@ const toFlag = (value, fallback = 1) => {
   return null;
 };
 
-function validateEmployee(body) {
+function validateEmployee(body, existing = null) {
   const data = {
     first_name: str(body.first_name),
     last_name: str(body.last_name),
@@ -68,6 +78,9 @@ function validateEmployee(body) {
     esi_enabled: toFlag(body.esi_enabled, 0),
     pt_enabled: toFlag(body.pt_enabled, 1)
   };
+
+  // Left out: keep the current setting, or work it out from the salary for a new employee.
+  data.eps_enabled = toFlag(body.eps_enabled, existing ? existing.eps_enabled : Number(pensionEligible(data.monthly_salary)));
 
   const errors = [];
   if (!data.first_name) errors.push('First name is required.');
@@ -95,6 +108,7 @@ function validateEmployee(body) {
   }
   for (const [field, label] of [
     ['pf_enabled', 'PF'],
+    ['eps_enabled', 'Pension (EPS)'],
     ['esi_enabled', 'ESI'],
     ['pt_enabled', 'Professional tax']
   ]) {
@@ -105,6 +119,21 @@ function validateEmployee(body) {
   }
 
   return { data, errors };
+}
+
+/** Whether an employee is somewhere below `managerId` in the reporting line. */
+function reportsTo(employeeId, managerId) {
+  // UNION (not UNION ALL) also ends the walk if older data already contains a loop.
+  return Boolean(
+    db
+      .prepare(
+        `WITH RECURSIVE line(id) AS (
+           SELECT reporting_manager_id FROM employees WHERE id = ?
+           UNION SELECT e.reporting_manager_id FROM employees e JOIN line ON e.id = line.id
+         ) SELECT 1 AS x FROM line WHERE id = ?`
+      )
+      .get(employeeId, managerId)
+  );
 }
 
 function extraChecks(data, selfId = null) {
@@ -119,6 +148,9 @@ function extraChecks(data, selfId = null) {
     } else {
       const manager = db.prepare('SELECT id FROM employees WHERE id = ?').get(data.reporting_manager_id);
       if (!manager) errors.push('Selected reporting manager does not exist.');
+      else if (selfId && reportsTo(data.reporting_manager_id, selfId)) {
+        errors.push('That person already reports to this employee, directly or through others.');
+      }
     }
   }
   return errors;
@@ -142,7 +174,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
   const departmentId = req.query.departmentId ? Number(req.query.departmentId) : null;
   const status = str(req.query.status);
 
-  let sql = `${EMPLOYEE_SELECT} WHERE 1 = 1`;
+  let sql = `${EMPLOYEE_LIST_SELECT} WHERE 1 = 1`;
   const params = [];
 
   if (q) {
@@ -249,8 +281,8 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
     `INSERT INTO employees
       (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
        designation, joining_date, employment_type, status, monthly_salary,
-       exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled, eps_enabled)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   if (valid.length > 0) {
@@ -277,7 +309,8 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
           data.exit_reason,
           data.pf_enabled,
           data.esi_enabled,
-          data.pt_enabled
+          data.pt_enabled,
+          data.eps_enabled
         );
         createOnboardingForEmployee(Number(result.lastInsertRowid), data.joining_date);
         created += 1;
@@ -359,8 +392,9 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
         `INSERT INTO employees
           (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
            designation, joining_date, employment_type, status, monthly_salary, reporting_manager_id,
-           probation_end_date, confirmation_date, exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           probation_end_date, confirmation_date, exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled,
+           eps_enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         code,
@@ -384,7 +418,8 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
         data.exit_reason,
         data.pf_enabled,
         data.esi_enabled,
-        data.pt_enabled
+        data.pt_enabled,
+        data.eps_enabled
       );
     const id = Number(result.lastInsertRowid);
 
@@ -424,7 +459,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
   const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Employee not found.' });
 
-  const { data, errors } = validateEmployee(req.body ?? {});
+  const { data, errors } = validateEmployee(req.body ?? {}, existing);
   errors.push(...extraChecks(data, id));
   if (errors.length) return res.status(400).json({ error: errors[0], errors });
 
@@ -441,7 +476,8 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     Number(existing.monthly_salary) !== Number(data.monthly_salary) ||
     Number(existing.pf_enabled) !== Number(data.pf_enabled) ||
     Number(existing.esi_enabled) !== Number(data.esi_enabled) ||
-    Number(existing.pt_enabled) !== Number(data.pt_enabled);
+    Number(existing.pt_enabled) !== Number(data.pt_enabled) ||
+    Number(existing.eps_enabled) !== Number(data.eps_enabled);
   if (payFieldsChanged) {
     if (req.user.employeeId != null && req.user.employeeId === id && !isSoleActiveOwner(req.user)) {
       return res.status(403).json({ error: 'You cannot change your own salary or statutory settings.' });
@@ -501,7 +537,8 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
         first_name = ?, last_name = ?, email = ?, phone = ?, dob = ?, gender = ?, address = ?,
         department_id = ?, designation = ?, joining_date = ?, employment_type = ?, status = ?,
         monthly_salary = ?, reporting_manager_id = ?, probation_end_date = ?, confirmation_date = ?,
-        exit_date = ?, exit_reason = ?, pf_enabled = ?, esi_enabled = ?, pt_enabled = ?, updated_at = ?
+        exit_date = ?, exit_reason = ?, pf_enabled = ?, esi_enabled = ?, pt_enabled = ?,
+        eps_enabled = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       data.first_name,
@@ -525,12 +562,16 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
       data.pf_enabled,
       data.esi_enabled,
       data.pt_enabled,
+      data.eps_enabled,
       nowStamp(),
       id
     );
 
     if (linked && employeeEmailChanged) {
       db.prepare('UPDATE users SET email = ? WHERE id = ?').run(data.email, linked.id);
+    }
+    if (linked && (existing.first_name !== data.first_name || existing.last_name !== data.last_name)) {
+      db.prepare('UPDATE users SET name = ? WHERE id = ?').run(`${data.first_name} ${data.last_name}`, linked.id);
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -553,6 +594,17 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
   const employee = db.prepare(`${EMPLOYEE_SELECT} WHERE e.id = ?`).get(id);
   const login = db.prepare('SELECT id, email, role, active FROM users WHERE employee_id = ?').get(id) ?? null;
   res.json({ employee, login, onboarding: onboardingSummary(id) });
+});
+
+// Lists only say whether there is a photo; the picture itself is fetched once and cached.
+router.get('/:id/photo', (req, res) => {
+  const id = Number(req.params.id);
+  if (req.user.role === 'employee' && req.user.employeeId !== id) {
+    return res.status(403).json({ error: 'You can only view your own photo.' });
+  }
+  const photo = db.prepare('SELECT photo FROM employees WHERE id = ?').get(id)?.photo;
+  if (!photo) return res.status(404).json({ error: 'No photo.' });
+  res.json({ photo });
 });
 
 router.patch('/:id/photo', express.json({ limit: '10mb' }), (req, res) => {
@@ -636,6 +688,7 @@ router.delete('/:id', requireRole('admin'), (req, res) => {
   db.exec('BEGIN');
   try {
     db.prepare('DELETE FROM users WHERE employee_id = ?').run(id);
+    db.prepare('INSERT OR IGNORE INTO retired_employee_codes (employee_code) VALUES (?)').run(existing.employee_code);
     db.prepare('DELETE FROM employees WHERE id = ?').run(id);
     db.exec('COMMIT');
   } catch (err) {

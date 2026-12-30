@@ -181,7 +181,7 @@ function AttendanceRegister() {
                             first={emp.first_name}
                             last={emp.last_name}
                             deptCode={emp.department_code}
-                            photo={emp.photo}
+                            photoOf={emp.has_photo ? emp.id : null}
                             size="sm"
                           />
                           <span className="att-emp-text">
@@ -210,7 +210,7 @@ function AttendanceRegister() {
                               className={`att-cell${record ? ` ${STATUS_CLASS[record.status]}` : ''}${
                                 record?.late ? ' att-late' : ''
                               }`}
-                              disabled={day.future || loading}
+                              disabled={day.future || day.date < emp.joining_date || !isEmployedOn(emp, day.date) || loading}
                               onClick={() => setCell({ employee: emp, date: day.date, record: record || null })}
                               aria-label={`${emp.first_name} ${emp.last_name}, ${formatDate(day.date)}: ${
                                 record ? record.status : 'not marked'

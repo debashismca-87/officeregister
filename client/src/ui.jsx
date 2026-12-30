@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AlertCircle, Inbox, RefreshCw, X } from 'lucide-react';
 import { initials, toneFor } from './format.js';
+import { useEmployeePhoto } from './photos.js';
 
 export function PageHeader({ title, subtitle, actions }) {
   return (
@@ -22,9 +23,12 @@ export function StatusBadge({ status }) {
   return <Badge tone={toneFor(status)}>{status}</Badge>;
 }
 
-export function Avatar({ first, last, deptCode, size = '', photo = null }) {
-  if (photo) {
-    return <img className={`avatar avatar-photo${size ? ` ${size}` : ''}`} src={photo} alt="" />;
+/** Pass `photo` when it is already loaded, or `photoOf` (an employee id) to fetch it. */
+export function Avatar({ first, last, deptCode, size = '', photo = null, photoOf = null }) {
+  const fetched = useEmployeePhoto(photoOf);
+  const src = photo || fetched;
+  if (src) {
+    return <img className={`avatar avatar-photo${size ? ` ${size}` : ''}`} src={src} alt="" />;
   }
   return (
     <span className={`avatar${size ? ` ${size}` : ''} av-${deptCode || 'default'}`} aria-hidden="true">
@@ -103,6 +107,7 @@ export function Modal({ open, title, onClose, children, footer, size = 'md' }) {
   );
 }
 
+/** If `onConfirm` throws, the message is shown in the dialog: a toast would be hidden behind it. */
 export function ConfirmDialog({
   open,
   title,
@@ -114,6 +119,20 @@ export function ConfirmDialog({
   onConfirm,
   onClose
 }) {
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (open) setError('');
+  }, [open]);
+
+  async function confirm() {
+    setError('');
+    try {
+      await onConfirm();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   return (
     <Modal
       open={open}
@@ -130,7 +149,7 @@ export function ConfirmDialog({
           <button
             type="button"
             className={`btn ${tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}
-            onClick={onConfirm}
+            onClick={confirm}
             disabled={busy}
           >
             {busy ? 'Working…' : confirmLabel}
@@ -138,6 +157,7 @@ export function ConfirmDialog({
         </>
       }
     >
+      {error ? <Alert>{error}</Alert> : null}
       <p className="confirm-text">{message}</p>
     </Modal>
   );

@@ -60,7 +60,7 @@ const login = async (email, password) => (await call('POST', '/auth/login', null
 
 const server = spawn(process.execPath, ['server/index.mjs'], {
   cwd: root,
-  env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, JWT_SECRET: 'decisions-test-secret', SEED_DEMO_DATA: '1' },
+  env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, JWT_SECRET: 'decisions-test-secret', SEED_DEMO_DATA: '1', AUTO_BACKUP: 'off' },
   stdio: 'ignore'
 });
 const serverExit = new Promise((resolve) => server.on('exit', resolve));
@@ -100,7 +100,13 @@ try {
     }
     return person;
   }
-  const mark = (person, date, status) => call('POST', '/attendance/mark', hr, { employee_id: person.id, date, status });
+  // The payroll month here is in the future, where the API refuses attendance, so write it directly.
+  const mark = async (person, date, status) =>
+    dbRun(
+      `INSERT INTO attendance (employee_id, date, status) VALUES (?, ?, ?)
+       ON CONFLICT (employee_id, date) DO UPDATE SET status = excluded.status, notes = ''`,
+      person.id, date, status
+    );
   async function approvedLeave(person, body, approver = hr) {
     const made = await call('POST', '/leaves', hr, { employee_id: person.id, reason: 'Test', ...body });
     if (made.status !== 201) throw new Error(`Could not apply leave: ${JSON.stringify(made)}`);

@@ -3,6 +3,7 @@ import { Download, FileText, Upload } from 'lucide-react';
 import { api, apiDownload, saveBlob, setToken } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
+import { forgetPhotos } from '../photos.js';
 import { Alert, Avatar, Badge, Field, PageHeader, StatusBadge } from '../ui.jsx';
 import { formatDate, roleLabel } from '../format.js';
 
@@ -106,6 +107,7 @@ export default function Profile() {
       });
       await api(`/employees/${employee.id}/photo`, { method: 'PATCH', body: { photo: dataUrl } });
       await refresh();
+      forgetPhotos();
       toast.success('Profile photo updated.');
     } catch (err) {
       toast.error(err.message);
@@ -120,6 +122,7 @@ export default function Profile() {
     try {
       await api(`/employees/${employee.id}/photo`, { method: 'PATCH', body: { photo: null } });
       await refresh();
+      forgetPhotos();
       toast.success('Profile photo removed.');
     } catch (err) {
       toast.error(err.message);

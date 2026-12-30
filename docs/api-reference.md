@@ -36,7 +36,7 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| GET | `/health` | Public | `{ok, service}` + DB ping |
+| GET | `/health` | Public | `{ok, service}` + DB ping; 503 when the database cannot be read |
 | POST | `/auth/login` | Public | Sign in, returns token + user |
 | GET | `/auth/me` | Any (also allowed while must-change or alumni) | Current user + linked employee summary; user includes `isOwner`, `employmentAccess`, `accessEndsAt` |
 | POST | `/auth/change-password` | Any (also allowed while must-change or alumni) | Change own password (≥ 10; clears must-change flag, increments token version, returns fresh `token`) |
@@ -49,6 +49,7 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | GET | `/employees/:id` | Manager or self | Employee detail + login + onboarding summary |
 | POST | `/employees` | Manager | Create employee (+ optional login, onboarding) |
 | PUT | `/employees/:id` | Manager | Update employee |
+| GET | `/employees/:id/photo` | Manager or self | `{ photo }`; 404 when there is none |
 | PATCH | `/employees/:id/photo` | Manager or self | Set/remove profile photo |
 | DELETE | `/employees/:id` | Admin | Delete employee and related records; 409 when processed/paid or locked-month payroll exists, 400 for the caller's own linked account |
 | GET | `/employees/:id/documents` | Manager or self | List employee documents (metadata) |
@@ -196,7 +197,9 @@ Validation rules:
 - `employment_type` ∈ Full-time / Part-time / Contract / Intern; `status` ∈ Active / On Leave / Resigned.
 - Optional dates must be valid `YYYY-MM-DD`. `reporting_manager_id` must exist and not equal the employee's own id (on update).
 - Statutory flags accept true/false, yes/no, y/n or 1/0 in any case; blank uses the default; anything else is a 400 (or a row error on import).
-- `pf_enabled` defaults on (1); `esi_enabled` defaults off (0); `pt_enabled` defaults on (1).
+- `pf_enabled` defaults on (1); `esi_enabled` defaults off (0); `pt_enabled` defaults on (1). `eps_enabled` (pension) is worked out from the salary when omitted, and kept as it is on update.
+- Lists (employees, leave, payroll, onboarding) return `has_photo` (1 or 0) and never the photo itself.
+- `reporting_manager_id` is refused when that person already reports to this employee.
 - `email` unique across employees (case-insensitive) → 409.
 - `exit_date` is refused (400) unless status is `Resigned`, or when it is before `joining_date`.
 - `status: "Resigned"` requires a valid `exit_date` → otherwise 400 `"An exit date is required when marking an employee as Resigned."`.
@@ -264,10 +267,10 @@ Mounted at `/api`:
 | Method | Path | Access | Body | Response |
 |---|---|---|---|---|
 | GET | `/holidays` | Any | — | `{ holidays: [{ id, date, name, type, created_at }] }` |
-| POST | `/holidays` | Manager | `{ date, name, type? }` | 201 `{ holiday }`; 409 duplicate date; 400 invalid date/name |
-| PUT | `/holidays/:id` | Manager | `{ date, name, type? }` | `{ holiday }`; 409 conflict; 404 |
-| DELETE | `/holidays/:id` | Manager | — | `{ message }` |
-| POST | `/holidays/import` | Manager | `{ rows: [{ date, name, type? }] }` | `{ created, skipped, errors: [{ row, message }], total }` |
+| POST | `/holidays` | Manager | `{ date, name, type? }` | 201 `{ holiday, leave_updated }`; 409 duplicate date; 400 invalid date/name |
+| PUT | `/holidays/:id` | Manager | `{ date, name, type? }` | `{ holiday, leave_updated }`; 409 conflict; 404 |
+| DELETE | `/holidays/:id` | Manager | — | `{ message, leave_updated }` |
+| POST | `/holidays/import` | Manager | `{ rows: [{ date, name, type? }] }` | `{ created, skipped, errors: [{ row, message }], total, leave_updated }` |
 
 `type` ∈ Public Holiday / Company Holiday / Optional Holiday, default Public Holiday (unknown values default to Public Holiday). Max 500 rows.
 
@@ -297,6 +300,8 @@ Errors (check-in): 400 unlinked / resigned / on approved leave; 409 already chec
 
 ### `POST /attendance/mark` — Manager
 
+Refused (400) for a future date, before joining, after the exit date, or when `check_out` is before `check_in`.
+
 Body: `{ employee_id, date, status, check_in?, check_out?, notes? }`
 - `status` ∈ Present / Absent / Half Day / Leave / WFH; `date` valid; `check_in`/`check_out` optional `HH:MM`.
 - Upsert on `(employee_id, date)`.
@@ -313,7 +318,7 @@ Response: `{ message }`; audit.
 ### `GET /leaves?status=&employeeId=`
 
 Access: Any. Employees see only their own (empty array if unlinked). Managers see all, optionally filtered by `status` (Pending/Approved/Rejected/Cancelled) and `employeeId`.
-Item: `leave_requests` row + `first_name, last_name, employee_code, designation, photo, department_name, department_code, reviewed_by_name`.
+Item: `leave_requests` row + `first_name, last_name, employee_code, designation, has_photo, department_name, department_code, reviewed_by_name`.
 
 ### `GET /leaves/balance?year=YYYY&employeeId=`
 
@@ -340,7 +345,7 @@ Response 201: `{ item }`.
 
 Body: `{ "status": "Approved" | "Rejected", "review_note": "..." }` (note ≤ 500 chars, optional).
 - Only Pending requests (409 otherwise). On approval, re-checks that `used + days <= entitlement` (capped types).
-- Transaction: updates status, `reviewed_by = req.user.id`, `reviewed_at = nowStamp()`, `review_note`; on approval upserts attendance for each working day in range (`Leave`, or `Half Day` for half-day requests, clearing check-in/out, notes "Approved <type> leave…"), skipping weekends/holidays.
+- Transaction: updates status, `reviewed_by = req.user.id`, `reviewed_at = nowStamp()`, `review_note`; on approval upserts attendance for each working day in range (`Leave`, or `Half Day` for half-day requests, keeping check-in/out times, notes "Approved <type> leave…"), skipping weekends/holidays.
 - Audit + notify the employee's linked user (if any). Response: `{ item }` (with employee + reviewer names).
 
 ### `PATCH /leaves/:id/cancel`
@@ -371,6 +376,8 @@ Response:
 `lock` is `{ at, by }` when locked else `null`. `month` defaults to the current month; ordering is by department then name.
 
 Rows also have `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount` (null on payslips generated before they existed) and `stale`. `activeEmployees` counts people employed in the month; `missing` counts those without a payslip.
+
+Rows and `totals` also have the company's shares: `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi`. `PATCH /payroll/:id` accepts them. `deposits` has the amounts to pay in: `pf` (`members`, `employee`, `eps`, `epf`, `edli`, `admin`, `total`), `esi` (`employee`, `employer`, `total`), `professional_tax`, and `incomplete` (payslips with no company share recorded).
 
 ### `GET /payroll/preview?month=YYYY-MM` — Manager
 
@@ -419,7 +426,7 @@ Response: `{ month, updated, skipped, drafts, message }` — `updated` = rows pr
 
 ### `GET /onboarding` — Manager
 
-Response: `{ items: [{ ...onboarding, first_name, last_name, employee_code, designation, joining_date, photo, employee_status, department_name, department_code, total, done }] }` — only for non-resigned employees, ordered as not-completed first then newest joiners.
+Response: `{ items: [{ ...onboarding, first_name, last_name, employee_code, designation, joining_date, has_photo, employee_status, department_name, department_code, total, done }] }` — only for non-resigned employees, ordered as not-completed first then newest joiners.
 
 ### `GET /onboarding/mine`
 

@@ -27,7 +27,7 @@
                                 ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ SQLite file: server/data/officeregister.db (gitignored)                  │
-│  13 tables · FKs with ON DELETE cascades · schema + migrations on boot   │
+│  14 tables · FKs with ON DELETE cascades · schema + migrations on boot   │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 

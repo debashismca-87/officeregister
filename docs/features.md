@@ -65,7 +65,7 @@ Sections:
 - **Personal details:** first name, last name, email, phone, date of birth, gender, address.
 - **Employment:** department, designation, joining date, employment type (Full-time / Part-time / Contract / Intern), status (Active / On Leave / Resigned), **reporting manager** (any non-resigned employee except themselves), probation end date, confirmation date. On edit, the **Monthly salary** and PF/ESI/PT checkboxes are locked (disabled with an explanation) when you are editing your own record (unless you are the sole active company owner — Q9) or when the record belongs to an HR/administrator login and you are not a company owner; the API enforces the same 403 rules. Changing an administrator login email from an admin-linked employee record is admin-only.
 - **Exit details** (appears when status = Resigned): exit date (required when Resigned — the form enforces it and the API rejects missing dates), exit reason. They are cleared automatically if status is changed back to non-resigned. Changing status or exit date for an HR/administrator-linked employee requires a company owner (N3), and the last active company owner cannot be resigned through the employee record.
-- **Compensation & statutory:** monthly salary (basic, ₹) and three checkboxes — Provident Fund (12%, up to ₹3,000), ESI (0.75%, monthly gross up to ₹21,000), Professional tax (West Bengal slab).
+- **Compensation & statutory:** monthly salary (basic, ₹) and checkboxes — Provident Fund (12%, up to ₹3,000), Pension member (EPS, set from the salary until someone changes it), ESI (0.75%, monthly pay up to ₹21,000), Professional tax (West Bengal slab).
 - **Portal access:**
   - Creating: optional checkbox **Create a portal login for this employee** → choose role (Employee / HR / Admin — HR and Admin only by a company owner, N2) and a temporary password (min 10 chars, shown as text so it can be shared). The new account must change its password at first sign-in.
   - Editing: shows the linked login's email, role, active status and a **Temporary password** badge if applicable, with a note that passwords/roles are managed under Portal users. Changing the employee's email updates the linked login's email too (conflict-checked); an administrator's login email is admin-only and a company owner's is owner-only; unrelated edits never rewrite the login email.
@@ -146,11 +146,12 @@ Sections:
 
 - **Header actions:** Month picker; **Export CSV**; **Lock payroll** (when the month has payslips and is unlocked) or **Unlock payroll** (admin only, when locked); **Mark paid (N)** (when processed payslips exist and month is unlocked) — N8: it stays available and pays the permitted processed payslips, skipping your own payslip (unless you are the sole active company owner — Q9) and (unless you are a company owner) HR/administrator payslips; the confirmation dialog lists how many will be skipped and the success toast reports the server's message including skipped count; **Generate payroll** (disabled while locked). Payslip edit/delete buttons are disabled with an explanatory tooltip for your own payslip (unless sole active owner — Q9) and (unless you are a company owner) for HR/administrator payslips; the API enforces the same 403 rules.
 - **Totals strip:** Payslips · month (counts of draft/processed/paid + "locked" when locked, or "Not generated"); Gross earnings (Basic + allowances + bonus + arrears) with breakdown; Deductions (PF / PT / TDS visible in the sub-line); Net payable.
+- **To deposit:** below the register, the month's PF, ESI and professional tax: what came from staff pay, what the company adds, and the total.
 - **Locked banner:** an info alert explains who locked the month and that edits/new payslips/deletions are blocked until an admin unlocks it.
 - **Empty state** (month not generated): explains defaults with a Generate button. **Generate payroll** opens a confirmation modal stating what will be created and the statutory defaults, and whether employees are missing payslips. It also lists past working days with no attendance or leave, which will be paid in full. Generation is idempotent and only fills in people employed that month without a payslip. Payslips whose inputs changed later show **Out of date** and offer **Recalculate**.
 - **Table:** employee (avatar, code), department, basic, allowances, bonus, deductions (total), net pay, status badge, actions — edit (pencil; view for paid) and delete draft (trash; hidden when locked or non-draft).
 - **Edit/View payslip modal** (large):
-  - Basic salary (read-only), Allowances, Bonus, Arrears (carried-forward), Provident fund, ESI, Professional tax, TDS, Other deductions, Status, Notes — with a live **Net pay** preview showing gross − deductions.
+  - Basic salary (read-only), Allowances, Bonus, Arrears (carried-forward), Provident fund, ESI, Professional tax, TDS, Other deductions, Status, Notes, and the company's own PF and ESI shares, which are not taken from pay — with a live **Net pay** preview showing gross − deductions.
   - Status options: Draft → Draft/Processed/Paid; Processed → Processed/Paid; Paid → locked (single option). Paid rows open read-only with a **Print payslip** button.
   - If the month is locked, inputs and Save are disabled with an explanatory alert. Server validates non-negative amounts and net ≥ 0; `processed_at`/`payment_date` are set automatically by status; employees are notified when their payslip becomes Processed or Paid.
 - **Mark paid:** confirmation explains that all Processed payslips become Paid with today's payment date; Draft rows are untouched. The API returns how many were updated (and a message if only drafts exist).
@@ -260,8 +261,8 @@ Key actions are recorded with actor, action, entity type/id and a human-readable
 | Leave request dates | within 2 years of the current year; span ≤ 366 calendar days |
 | Late arrival threshold | check-in after **09:45** |
 | Overtime threshold | check-out after **18:30** |
-| PF default | 12% of basic up to ₹25,000 a month (₹15,000 before October 2026) |
-| ESI default | 0.75% of earned gross, rounded up, when enabled and full monthly gross ≤ ₹21,000 |
+| PF default | 12% of basic plus allowances up to ₹25,000 a month (₹15,000 before October 2026) |
+| ESI default | 0.75% of earned basic plus allowances, rounded up, when enabled and the full month is ≤ ₹21,000; continues to the end of the contribution period after a raise |
 | Professional tax default | West Bengal slab for the month: nil to ₹208 |
 | Employees per CSV import | 500 rows (holidays: 500 rows) |
 | Token lifetime | 12 hours |

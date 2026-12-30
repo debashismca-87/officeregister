@@ -146,8 +146,6 @@ export default function Employees() {
       toast.success(`${deleting.first_name} ${deleting.last_name} was deleted.`);
       setDeleting(null);
       setReloadKey((n) => n + 1);
-    } catch (err) {
-      toast.error(err.message);
     } finally {
       setBusy(false);
     }
@@ -269,7 +267,7 @@ export default function Employees() {
                           first={emp.first_name}
                           last={emp.last_name}
                           deptCode={emp.department_code}
-                          photo={emp.photo}
+                          photoOf={emp.has_photo ? emp.id : null}
                         />
                         <div className="entity-text">
                           <Link to={`/employees/${emp.id}`} className="entity-name">
@@ -437,7 +435,6 @@ function ImportEmployeesModal({ onClose, onImported }) {
       const res = await api('/employees/import', { method: 'POST', body: { rows } });
       setResult(res);
       if (res.created > 0) {
-        toast.success(`${res.created} employee${res.created === 1 ? '' : 's'} imported.`);
         onImported(`${res.created} employee${res.created === 1 ? '' : 's'} imported with onboarding checklists.`);
       }
     } catch (err) {

@@ -98,8 +98,6 @@ export default function Departments() {
       toast.success(`${deleting.name} was deleted.`);
       setDeleting(null);
       setReloadKey((n) => n + 1);
-    } catch (err) {
-      toast.error(err.message);
     } finally {
       setBusyDelete(false);
     }

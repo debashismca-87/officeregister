@@ -194,12 +194,24 @@ router.post('/mark', requireRole('admin', 'hr'), (req, res) => {
   const notes = str(body.notes);
 
   if (!employeeId) return res.status(400).json({ error: 'Employee is required.' });
-  const employee = db.prepare('SELECT id, first_name, last_name FROM employees WHERE id = ?').get(employeeId);
+  const employee = db.prepare('SELECT id, first_name, last_name, status, joining_date, exit_date FROM employees WHERE id = ?').get(employeeId);
   if (!employee) return res.status(404).json({ error: 'Employee not found.' });
   if (!isDateStr(date)) return res.status(400).json({ error: 'Date is not valid.' });
   if (!ATTENDANCE_STATUSES.includes(status)) return res.status(400).json({ error: 'Attendance status is invalid.' });
   if (checkIn && !isTimeStr(checkIn)) return res.status(400).json({ error: 'Check-in time must be in HH:MM format.' });
   if (checkOut && !isTimeStr(checkOut)) return res.status(400).json({ error: 'Check-out time must be in HH:MM format.' });
+  if (date > todayStr()) {
+    return res.status(400).json({ error: 'Attendance cannot be marked for a future date. Use leave for planned absence.' });
+  }
+  if (date < employee.joining_date) {
+    return res.status(400).json({ error: `This employee joined on ${employee.joining_date}, after that date.` });
+  }
+  if (!isEmployedOn(employee, date)) {
+    return res.status(400).json({ error: `This employee left on ${employee.exit_date}, before that date.` });
+  }
+  if (checkIn && checkOut && checkOut < checkIn) {
+    return res.status(400).json({ error: 'Check-out time cannot be before the check-in time.' });
+  }
 
   db.prepare(
     `INSERT INTO attendance (employee_id, date, status, check_in, check_out, notes)

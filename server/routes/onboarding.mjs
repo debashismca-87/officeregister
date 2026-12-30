@@ -12,7 +12,7 @@ router.use(authRequired);
 router.get('/', requireRole('admin', 'hr'), (req, res) => {
   const items = db
     .prepare(
-      `SELECT o.*, e.first_name, e.last_name, e.employee_code, e.designation, e.joining_date, e.photo, e.status AS employee_status,
+      `SELECT o.*, e.first_name, e.last_name, e.employee_code, e.designation, e.joining_date, e.photo IS NOT NULL AS has_photo, e.status AS employee_status,
               d.name AS department_name, d.code AS department_code,
               (SELECT COUNT(*) FROM onboarding_tasks t WHERE t.onboarding_id = o.id) AS total,
               (SELECT COUNT(*) FROM onboarding_tasks t WHERE t.onboarding_id = o.id AND t.done = 1) AS done

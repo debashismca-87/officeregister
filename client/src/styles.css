@@ -576,6 +576,22 @@ button {
   box-shadow: var(--shadow);
 }
 
+.deposits {
+  margin-top: 16px;
+}
+
+.company-share {
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.company-share legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+
 .panel-head {
   display: flex;
   align-items: center;

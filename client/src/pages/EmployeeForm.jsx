@@ -27,9 +27,14 @@ const EMPTY_FORM = {
   exit_date: '',
   exit_reason: '',
   pf_enabled: true,
+  // null: work it out from the salary until someone chooses.
+  eps_enabled: null,
   esi_enabled: false,
   pt_enabled: true
 };
+
+/** Same rule as pensionEligible in server/statutory.mjs: basic plus the 10% allowance within the limit. */
+const pensionByDefault = (salary) => Number(salary) + Math.round(Number(salary) * 0.1) <= 25000;
 
 export default function EmployeeForm({ mode }) {
   const isEdit = mode === 'edit';
@@ -91,6 +96,7 @@ export default function EmployeeForm({ mode }) {
         exit_date: emp.exit_date || '',
         exit_reason: emp.exit_reason || '',
         pf_enabled: Boolean(emp.pf_enabled),
+        eps_enabled: Boolean(emp.eps_enabled),
         esi_enabled: Boolean(emp.esi_enabled),
         pt_enabled: Boolean(emp.pt_enabled)
       });
@@ -447,6 +453,18 @@ export default function EmployeeForm({ mode }) {
                     />
                     <span>Provident Fund (PF 12%, up to ₹3,000)</span>
                   </label>
+                  {form.pf_enabled ? (
+                    <label className="check-inline-item" htmlFor="eps_enabled">
+                      <input
+                        id="eps_enabled"
+                        type="checkbox"
+                        checked={form.eps_enabled ?? pensionByDefault(form.monthly_salary)}
+                        onChange={toggleFlag('eps_enabled')}
+                        disabled={payLocked}
+                      />
+                      <span>Pension member (EPS): not if PF wages were above ₹25,000 on joining, or from age 58</span>
+                    </label>
+                  ) : null}
                   <label className="check-inline-item" htmlFor="esi_enabled">
                     <input
                       id="esi_enabled"
@@ -455,7 +473,7 @@ export default function EmployeeForm({ mode }) {
                       onChange={toggleFlag('esi_enabled')}
                       disabled={payLocked}
                     />
-                    <span>ESI (0.75%, monthly gross up to ₹21,000)</span>
+                    <span>ESI (0.75%, monthly pay up to ₹21,000)</span>
                   </label>
                   <label className="check-inline-item" htmlFor="pt_enabled">
                     <input

@@ -4,6 +4,7 @@ import { ChevronLeft, Download, FileText, Pencil, Trash2, Upload } from 'lucide-
 import { api, apiDownload, saveBlob } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
+import { forgetPhotos } from '../photos.js';
 import {
   Alert,
   Avatar,
@@ -105,8 +106,7 @@ export default function EmployeeDetail() {
       await api(`/employees/${id}`, { method: 'DELETE' });
       toast.success('Employee deleted.');
       navigate('/employees');
-    } catch (err) {
-      toast.error(err.message);
+    } finally {
       setBusy(false);
     }
   }
@@ -133,6 +133,7 @@ export default function EmployeeDetail() {
       });
       const res = await api(`/employees/${id}/photo`, { method: 'PATCH', body: { photo: dataUrl } });
       setData((prev) => ({ ...prev, employee: { ...prev.employee, photo: res.photo } }));
+      forgetPhotos();
       toast.success('Profile photo updated.');
     } catch (err) {
       toast.error(err.message);
@@ -146,6 +147,7 @@ export default function EmployeeDetail() {
     try {
       await api(`/employees/${id}/photo`, { method: 'PATCH', body: { photo: null } });
       setData((prev) => ({ ...prev, employee: { ...prev.employee, photo: null } }));
+      forgetPhotos();
       toast.success('Profile photo removed.');
     } catch (err) {
       toast.error(err.message);
@@ -177,8 +179,6 @@ export default function EmployeeDetail() {
         documents: prev.documents.filter((item) => item.id !== deletingDoc.id)
       }));
       setDeletingDoc(null);
-    } catch (err) {
-      toast.error(err.message);
     } finally {
       setBusyDoc(false);
     }
@@ -382,6 +382,11 @@ export default function EmployeeDetail() {
               <li>
                 <Badge tone={emp.pf_enabled ? 'green' : 'neutral'}>PF {emp.pf_enabled ? 'enabled' : 'off'}</Badge>
               </li>
+              {emp.pf_enabled ? (
+                <li>
+                  <Badge tone={emp.eps_enabled ? 'green' : 'neutral'}>Pension (EPS) {emp.eps_enabled ? 'member' : 'no'}</Badge>
+                </li>
+              ) : null}
               <li>
                 <Badge tone={emp.esi_enabled ? 'green' : 'neutral'}>ESI {emp.esi_enabled ? 'enabled' : 'off'}</Badge>
               </li>

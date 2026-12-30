@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired } from '../auth.mjs';
+import { isWorkingDay } from '../calendar.mjs';
 import { getLeaveBalances } from '../leave-utils.mjs';
 import { getOnboardingWithTasks } from '../onboarding-utils.mjs';
 import {
@@ -168,10 +169,13 @@ function managerDashboard(res) {
   const exceptionCounts = { notMarked: 0, absent: 0, onLeave: 0, late: 0 };
   const priority = { 'Not marked': 0, Absent: 1, 'On leave': 2, Late: 3 };
   const exceptions = [];
+  // Nobody is expected in on a weekend or holiday, so a missing mark is not an exception.
+  const workingToday = isWorkingDay(today);
   for (const emp of activeToday) {
     const rec = recordMap.get(emp.id);
     let type = null;
     if (!rec) {
+      if (!workingToday) continue;
       type = 'Not marked';
       exceptionCounts.notMarked += 1;
     } else if (rec.status === 'Absent') {
@@ -200,6 +204,7 @@ function managerDashboard(res) {
   res.json({
     role: 'manager',
     today,
+    workingDay: workingToday,
     month,
     period: { start, end },
     overview: {

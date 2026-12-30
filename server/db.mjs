@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pensionEligible } from './statutory.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(__dirname, 'data');
@@ -64,6 +65,7 @@ db.exec(`
     photo TEXT,
     pf_enabled INTEGER NOT NULL DEFAULT 1,
     esi_enabled INTEGER NOT NULL DEFAULT 0,
+    eps_enabled INTEGER NOT NULL DEFAULT 1,
     pt_enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -184,6 +186,10 @@ db.exec(`
     position INTEGER NOT NULL DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS retired_employee_codes (
+    employee_code TEXT PRIMARY KEY
+  );
+
   CREATE TABLE IF NOT EXISTS payroll_locks (
     month TEXT PRIMARY KEY,
     locked INTEGER NOT NULL DEFAULT 0,
@@ -250,6 +256,12 @@ ensureColumn('employees', 'photo', 'TEXT');
 ensureColumn('employees', 'pf_enabled', 'INTEGER NOT NULL DEFAULT 1');
 ensureColumn('employees', 'esi_enabled', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('employees', 'pt_enabled', 'INTEGER NOT NULL DEFAULT 1');
+if (ensureColumn('employees', 'eps_enabled', 'INTEGER NOT NULL DEFAULT 1')) {
+  const setPension = db.prepare('UPDATE employees SET eps_enabled = ? WHERE id = ?');
+  for (const row of db.prepare('SELECT id, monthly_salary FROM employees').all()) {
+    setPension.run(pensionEligible(Number(row.monthly_salary)) ? 1 : 0, row.id);
+  }
+}
 
 ensureColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('users', 'token_version', 'INTEGER NOT NULL DEFAULT 0');
@@ -277,6 +289,10 @@ ensureColumn('payroll', 'month_days', 'INTEGER');
 ensureColumn('payroll', 'employed_days', 'INTEGER');
 ensureColumn('payroll', 'unpaid_days', 'REAL');
 ensureColumn('payroll', 'unpaid_amount', 'REAL');
+// Q12: what the company pays on top of net pay. NULL on payslips generated before these existed.
+for (const column of ['employer_eps', 'employer_epf', 'employer_edli', 'employer_admin', 'employer_esi']) {
+  ensureColumn('payroll', column, 'REAL');
+}
 
 // N4: Resigned employees must have an exit date. Existing rows without one get a fixed stored
 // date (last-updated date, then joining date) instead of a window that renews from today.
@@ -300,10 +316,14 @@ export function hasData() {
   return db.prepare('SELECT COUNT(*) AS c FROM users').get().c > 0;
 }
 
+/** The next code, never one that was used before, even by an employee who has been deleted. */
 export function nextEmployeeCode() {
   const row = db
     .prepare(
-      "SELECT COALESCE(MAX(CAST(substr(employee_code, 5) AS INTEGER)), 0) AS max_no FROM employees WHERE employee_code LIKE 'EMP-%'"
+      `SELECT MAX(
+         COALESCE((SELECT MAX(CAST(substr(employee_code, 5) AS INTEGER)) FROM employees WHERE employee_code LIKE 'EMP-%'), 0),
+         COALESCE((SELECT MAX(CAST(substr(employee_code, 5) AS INTEGER)) FROM retired_employee_codes), 0)
+       ) AS max_no`
     )
     .get();
   return `EMP-${String(Number(row.max_no) + 1).padStart(4, '0')}`;

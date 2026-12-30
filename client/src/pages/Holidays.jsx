@@ -18,6 +18,10 @@ import { csvToObjects, currentYear, downloadCsv, formatDate, formatWeekday } fro
 const HOLIDAY_TYPES = ['Public Holiday', 'Company Holiday', 'Optional Holiday'];
 const TYPE_TONES = { 'Public Holiday': 'blue', 'Company Holiday': 'green', 'Optional Holiday': 'amber' };
 
+/** Leave across a changed holiday is counted again; say so when that happened. */
+const leaveNote = ({ leave_updated: count }) =>
+  count > 0 ? ` ${count} leave request${count === 1 ? ' was' : 's were'} updated.` : '';
+
 export default function Holidays() {
   const toast = useToast();
   const [holidays, setHolidays] = useState(null);
@@ -81,11 +85,11 @@ export default function Holidays() {
     setFormError('');
     try {
       if (editing) {
-        await api(`/holidays/${editing.id}`, { method: 'PUT', body: form });
-        toast.success('Holiday updated.');
+        const res = await api(`/holidays/${editing.id}`, { method: 'PUT', body: form });
+        toast.success(`Holiday updated.${leaveNote(res)}`);
       } else {
-        await api('/holidays', { method: 'POST', body: form });
-        toast.success('Holiday added.');
+        const res = await api('/holidays', { method: 'POST', body: form });
+        toast.success(`Holiday added.${leaveNote(res)}`);
       }
       setModalOpen(false);
       setReloadKey((n) => n + 1);
@@ -100,12 +104,10 @@ export default function Holidays() {
     if (!deleting) return;
     setBusyDelete(true);
     try {
-      await api(`/holidays/${deleting.id}`, { method: 'DELETE' });
-      toast.success(`${deleting.name} was removed from the holiday calendar.`);
+      const res = await api(`/holidays/${deleting.id}`, { method: 'DELETE' });
+      toast.success(`${deleting.name} was removed from the holiday calendar.${leaveNote(res)}`);
       setDeleting(null);
       setReloadKey((n) => n + 1);
-    } catch (err) {
-      toast.error(err.message);
     } finally {
       setBusyDelete(false);
     }
@@ -147,7 +149,7 @@ export default function Holidays() {
       const res = await api('/holidays/import', { method: 'POST', body: { rows: importRows } });
       setImportResult(res);
       if (res.created > 0) {
-        toast.success(`Imported ${res.created} holiday${res.created === 1 ? '' : 's'}.`);
+        toast.success(`Imported ${res.created} holiday${res.created === 1 ? '' : 's'}.${leaveNote(res)}`);
         setReloadKey((n) => n + 1);
       }
     } catch (err) {

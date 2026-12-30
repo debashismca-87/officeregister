@@ -4,9 +4,9 @@
 
 ### `node:sqlite` not found / `ERR_UNKNOWN_BUILTIN_MODULE`
 
-**Cause:** Node.js is older than 22.5 (the `node:sqlite` module was added in 22.5).
+**Cause:** Node.js is older than 22.13 (before that, `node:sqlite` is missing or needs a flag).
 
-**Fix:** upgrade Node (`node --version` must be ≥ 22.5; developed on Node 26). No npm packages need reinstalling, but run `npm install` after switching Node versions to be safe.
+**Fix:** upgrade Node (`node --version` must be ≥ 22.13; developed on Node 26). No npm packages need reinstalling, but run `npm install` after switching Node versions to be safe.
 
 ### Server exits with "JWT_SECRET is not set"
 
@@ -160,6 +160,8 @@ Native `<input type="date">` and `<input type="month">` follow the browser's loc
 ## Backup and restore issues
 
 - `npm run backup` fails with `VACUUM INTO` error: ensure `server/data/backups/` is writable and the database isn't in a long-running write transaction; retry.
+- **"Automatic backup failed" notification:** the reason is in the message. Usually the `BACKUP_COPY_DIR` disk is unplugged or the folder was renamed. The portal tries again every hour, and the copy beside the database is still made.
+- **"The portal is running" from `npm run restore`:** stop the portal first, then run it again.
 - Restoring: stop the server first, copy the backup over `server/data/officeregister.db`, delete `officeregister.db-wal` / `-shm` if present, then start the server. Startup migrations will run if the backup came from an older version.
 
 ## Integration tests
@@ -167,7 +169,7 @@ Native `<input type="date">` and `<input type="month">` follow the browser's loc
 ### `npm test` fails immediately with "Test server did not start"
 
 - Port **4999** may be in use — stop that process or change `PORT` in `tests/api.test.mjs`.
-- Node version < 22.5 (`node:sqlite` missing).
+- Node version < 22.13 (`node:sqlite` missing).
 - A leftover `server/data/test-officeregister.db` can be deleted; the test removes it at start and end.
 
 ### Tests fail after changing server code

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Node.js 22.5 or newer** (developed and tested on Node 26). The API uses Node's built-in `node:sqlite` module, which was introduced in Node 22.5. Check with `node --version`.
+- **Node.js 22.13 or newer** (developed and tested on Node 26). The API uses Node's built-in `node:sqlite` module, which works without a flag from Node 22.13. Check with `node --version`.
 - **npm** (bundled with Node).
 - A modern browser (Chrome, Edge, Firefox, Safari) — the UI uses native `<dialog>`, CSS custom properties and `color-mix`-free tokens.
 - No external database server, no native build tools (no `better-sqlite3` / `bcrypt` compilation), no Python.
@@ -76,9 +76,10 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `npm start` | Serves the built client and API from :4000 (requires `JWT_SECRET`) |
 | `npm run seed` | Seeds demo data into an empty database; needs `-- --force` when data exists, and then backs up before **replacing everything** |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, `--name`, `--password`, `--force`, or `ADMIN_*` env vars) |
-| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 and 52 owner-decision checks on :4995 (after 31 statutory-amount checks) (derived from the current date; see Testing → date simulations) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (42 checks, 7 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
+| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 52 owner-decision checks on :4995 and 44 production checks on :4994 (after 50 statutory-amount checks) (derived from the current date; see Testing → date simulations) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (53 checks, 8 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
 | `npm run backup` | Writes a consistent copy of the database to `server/data/backups/officeregister-<timestamp>.db` via `VACUUM INTO` |
+| `npm run restore -- <file>` | Checks the backup, saves the current database, then replaces it |
 
 ## Environment variables
 
@@ -89,6 +90,12 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `TRUST_PROXY` | unset | Express `trust proxy` setting when behind a reverse proxy: hop count like `1`, `true`, or proxy IP/CIDR list. Unset keeps the direct socket address (spoofed `X-Forwarded-For` ignored). |
 | `SEED_DEMO_DATA` | off | When `1`, `true` or `yes`, an empty database is seeded with demo data/accounts on startup. `npm run dev` and the test runners enable it; production leaves it unset. |
 | `DB_PATH` | `server/data/officeregister.db` | SQLite file location (directory must be writable; parent dir must exist) |
+| `HOST` | all addresses | Address to listen on. Use `127.0.0.1` when an HTTPS proxy runs on the same machine |
+| `BACKUP_COPY_DIR` | unset | A second folder for the daily backup, on another disk or a synced folder. It must already exist |
+| `BACKUP_KEEP` | `30` | How many automatic backups to keep in each place |
+| `AUTO_BACKUP` | on | `off` stops the automatic backups. The tests use it |
+
+`npm start`, `backup`, `restore`, `seed` and `create-admin` also read these from a `.env` file. Copy `.env.example` to `.env` to start. A variable set in the shell wins over the file.
 
 Setting variables (examples):
 
@@ -135,9 +142,33 @@ npm run backup
 # → server/data/backups/officeregister-2026-12-30-11-41-01.db
 ```
 
-The backup script opens the database, runs `VACUUM INTO '<file>'` (a consistent snapshot even while data exists) and closes the connection. `server/data/backups/` is gitignored.
+The portal also backs itself up. When it starts, and then once an hour, it checks whether the newest automatic backup is a day old. If so it makes a new one, checks it is undamaged, and removes automatic backups beyond `BACKUP_KEEP`. Backups made by hand are never removed. Company owners get a notification if a backup fails.
 
-**Restore:** stop the server, replace `server/data/officeregister.db` with the backup file (remove any `-wal`/`-shm` files if present), then start the server again.
+**Keep a copy off this computer.** Set `BACKUP_COPY_DIR` to a folder on another disk or a synced folder. A backup holds everyone's salary and personal details, so only trusted people should be able to open it.
+
+**Restore:** stop the portal, then run:
+
+```bash
+npm run restore -- server/data/backups/officeregister-2026-12-30-11-41-01.db
+```
+
+The script refuses a damaged file, and refuses while the portal is running on the configured port. It saves the current database as `officeregister-before-restore-<time>.db` before replacing it.
+
+## Going live
+
+1. Copy `.env.example` to `.env` and set `JWT_SECRET`, `HOST`, `TRUST_PROXY` and `BACKUP_COPY_DIR`.
+2. Put an HTTPS proxy in front. With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) on the same machine, the whole configuration is:
+
+   ```
+   portal.example.com {
+     reverse_proxy 127.0.0.1:4000
+   }
+   ```
+
+3. Run `npm ci`, `npm run build` and `npm start` under a service manager, so the portal starts again after a reboot.
+4. Check that `/api/health` answers over HTTPS. It returns 503 if the database cannot be read.
+5. Do one practice restore on another computer.
+6. Read [Accounting rules](./accounting-rules.md) and have the first payroll checked.
 
 ## Upgrading a database from an earlier version
 

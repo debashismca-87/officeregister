@@ -83,7 +83,7 @@ function ManagerDashboard() {
     month
   } = data;
   const att = overview.attendanceToday;
-  const nothingMarked = att.notMarked === overview.activeEmployees;
+  const nothingMarked = data.workingDay && att.notMarked === overview.activeEmployees;
 
   const metrics = [
     {
@@ -251,8 +251,12 @@ function ManagerDashboard() {
           <div className="panel-body">
             {exceptions.length === 0 ? (
               <EmptyState
-                title="Everyone is accounted for"
-                text="All active employees are marked and on time today."
+                title={data.workingDay ? 'Everyone is accounted for' : 'Not a working day'}
+                text={
+                  data.workingDay
+                    ? 'All active employees are marked and on time today.'
+                    : 'Today is a weekend or a holiday, so nobody needs to be marked.'
+                }
               />
             ) : (
               <ul className="list">

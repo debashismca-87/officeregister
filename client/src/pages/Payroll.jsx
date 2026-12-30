@@ -20,6 +20,15 @@ import {
 } from '../ui.jsx';
 import { currentMonth, downloadCsv, formatCurrency, formatDate, formatMonth } from '../format.js';
 
+/** What the company pays on top of someone's net pay. */
+const EMPLOYER_SHARES = [
+  ['employer_eps', 'Pension (EPS)'],
+  ['employer_epf', 'Provident fund (EPF)'],
+  ['employer_edli', 'Insurance (EDLI)'],
+  ['employer_admin', 'PF administration'],
+  ['employer_esi', 'ESI']
+];
+
 export default function Payroll() {
   const { user } = useAuth();
   // N6: exited staff (any prior role, incl. former HR/admins) always see their own payslips.
@@ -104,8 +113,6 @@ function PayrollRegister() {
       toast.success('Draft payslip deleted.');
       setDeleting(null);
       setReloadKey((n) => n + 1);
-    } catch (err) {
-      toast.error(err.message);
     } finally {
       setBusyDelete(false);
     }
@@ -127,8 +134,6 @@ function PayrollRegister() {
       }
       setConfirmAction(null);
       setReloadKey((n) => n + 1);
-    } catch (err) {
-      toast.error(err.message);
     } finally {
       setActionBusy(false);
     }
@@ -157,6 +162,7 @@ function PayrollRegister() {
         'Other deductions',
         'Total deductions',
         'Net pay',
+        ...EMPLOYER_SHARES.map(([, label]) => `Company: ${label}`),
         'Status',
         'Payment date'
       ],
@@ -179,6 +185,7 @@ function PayrollRegister() {
         row.other_deductions,
         row.deductions,
         row.net_pay,
+        ...EMPLOYER_SHARES.map(([field]) => row[field] ?? ''),
         row.status,
         row.payment_date || ''
       ])
@@ -418,7 +425,7 @@ function PayrollRegister() {
                             first={row.first_name}
                             last={row.last_name}
                             deptCode={row.department_code}
-                            photo={row.photo}
+                            photoOf={row.has_photo ? row.employee_id : null}
                           />
                           <div className="entity-text">
                             <span className="entity-name-plain">
@@ -486,6 +493,7 @@ function PayrollRegister() {
               </table>
             </div>
           )}
+          {hasRows ? <Deposits month={month} deposits={data.deposits} /> : null}
         </>
       ) : null}
 
@@ -519,7 +527,8 @@ function PayrollRegister() {
           <li>Basic salary is the monthly salary, by calendar days for anyone who joins or leaves during the month.</li>
           <li>Approved unpaid leave and days marked Absent are deducted. Unmarked days are not.</li>
           <li>Allowances default to 10% of basic salary; bonus and arrears start at zero.</li>
-          <li>PF defaults to 12% of basic up to ₹25,000 (₹15,000 before October 2026), ESI to 0.75% rounded up when enabled and the full monthly gross is up to ₹21,000, and professional tax to the West Bengal slab for the month's gross, based on each employee's statutory settings.</li>
+          <li>PF defaults to 12% of basic plus allowances, up to ₹25,000 (₹15,000 before October 2026). ESI is 0.75% rounded up when enabled and the full monthly pay is up to ₹21,000; after a raise it continues until the contribution period ends. Professional tax follows the West Bengal slab.</li>
+          <li>The company's own PF and ESI shares are worked out too. They are not taken from anyone's pay.</li>
           <li>Everything can be adjusted per payslip before marking it processed or paid.</li>
         </ul>
         {data ? (
@@ -599,6 +608,67 @@ function PayrollRegister() {
   );
 }
 
+/** The month's totals to deposit: staff deductions and the company's own shares. */
+function Deposits({ month, deposits }) {
+  const { pf, esi } = deposits;
+  const [year, number] = month.split('-').map(Number);
+  const due = number === 12 ? `${year + 1}-01-15` : `${year}-${String(number + 1).padStart(2, '0')}-15`;
+  const rows = [
+    {
+      name: 'Provident fund',
+      staff: pf.employee,
+      company: pf.total - pf.employee,
+      total: pf.total,
+      note: `Company: pension ${formatCurrency(pf.eps)}, EPF ${formatCurrency(pf.epf)}, insurance ${formatCurrency(pf.edli)}, administration ${formatCurrency(pf.admin)}`
+    },
+    { name: 'ESI', staff: esi.employee, company: esi.employer, total: esi.total },
+    { name: 'Professional tax', staff: deposits.professional_tax, company: 0, total: deposits.professional_tax }
+  ];
+  return (
+    <section className="panel deposits" aria-labelledby="deposits-heading">
+      <div className="panel-head">
+        <h2 id="deposits-heading">To deposit for {formatMonth(month)}</h2>
+        <span className="panel-caption">PF and ESI are due by {formatDate(due)}</span>
+      </div>
+      <div className="panel-body flush">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th className="num">From staff pay</th>
+              <th className="num">Company pays</th>
+              <th className="num">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.name}>
+                <td>
+                  {row.name}
+                  {row.note ? <span className="entity-meta block">{row.note}</span> : null}
+                </td>
+                <td className="num">{formatCurrency(row.staff)}</td>
+                <td className="num">{formatCurrency(row.company)}</td>
+                <td className="num">
+                  <strong>{formatCurrency(row.total)}</strong>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="panel-foot">
+        <p className="field-hint">
+          {deposits.incomplete > 0
+            ? `${deposits.incomplete} older payslip${deposits.incomplete === 1 ? ' has' : 's have'} no company share recorded, so the company amounts are too low. `
+            : ''}
+          All payslips are counted, drafts included. Check the amounts with your accountant before filing.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 /** Whether part of the month is unpaid. Older payslips have no day counts. */
 function isReducedPay(slip) {
   return slip.monthly_salary != null && slip.employed_days - slip.unpaid_days < slip.month_days;
@@ -630,7 +700,8 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
     esi: String(row.esi),
     professional_tax: String(row.professional_tax),
     tds: String(row.tds),
-    other_deductions: String(row.other_deductions)
+    other_deductions: String(row.other_deductions),
+    ...Object.fromEntries(EMPLOYER_SHARES.map(([field]) => [field, String(row[field] ?? '')]))
   });
   const [status, setStatus] = useState(row.status);
   const [notes, setNotes] = useState(row.notes || '');
@@ -680,6 +751,10 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
           professional_tax: num('professional_tax'),
           tds: num('tds'),
           other_deductions: num('other_deductions'),
+          // Left blank on older payslips that have no company share recorded.
+          ...Object.fromEntries(
+            EMPLOYER_SHARES.filter(([field]) => values[field] !== '').map(([field]) => [field, num(field)])
+          ),
           status,
           notes
         }
@@ -721,7 +796,7 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
       <form id="payroll-edit-form" className="modal-form payslip-print" onSubmit={save}>
         {error ? <Alert>{error}</Alert> : null}
         <div className="review-person">
-          <Avatar first={row.first_name} last={row.last_name} deptCode={row.department_code} photo={row.photo} />
+          <Avatar first={row.first_name} last={row.last_name} deptCode={row.department_code} photoOf={row.has_photo ? row.employee_id : null} />
           <div>
             <p className="list-item-title">
               {row.first_name} {row.last_name}
@@ -759,7 +834,11 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
           <Field label="Basic salary (₹)" htmlFor="slip-basic">
             <input id="slip-basic" className="input" type="number" value={row.basic_salary} disabled />
           </Field>
-          <Field label="Allowances (₹)" htmlFor="slip-allowances">
+          <Field
+            label="Allowances (₹)"
+            htmlFor="slip-allowances"
+            hint="PF, ESI and professional tax are not updated when you change this."
+          >
             <input
               id="slip-allowances"
               className="input"
@@ -887,6 +966,26 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
             </Field>
           </div>
         </div>
+
+        <fieldset className="company-share">
+          <legend>Company's share (not taken from pay)</legend>
+          <div className="form-grid">
+            {EMPLOYER_SHARES.map(([field, label]) => (
+              <Field key={field} label={`${label} (₹)`} htmlFor={`slip-${field}`}>
+                <input
+                  id={`slip-${field}`}
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={values[field]}
+                  onChange={update(field)}
+                  disabled={readOnly}
+                />
+              </Field>
+            ))}
+          </div>
+        </fieldset>
 
         <div className="net-preview">
           <span>

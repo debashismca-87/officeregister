@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { db, dbPathResolved, hasData } from './db.mjs';
 import { backupDatabase } from './backup.mjs';
 import { seedAll } from './seed.mjs';
@@ -12,7 +11,7 @@ if (hasData()) {
     );
     process.exit(1);
   }
-  const target = backupDatabase(path.join(path.dirname(path.resolve(dbPathResolved)), 'backups'));
+  const target = backupDatabase();
   console.log(`Existing data backed up to ${target}`);
 }
 

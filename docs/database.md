@@ -30,6 +30,7 @@ users      1 ─── * notifications    (ON DELETE CASCADE)
 holidays   (standalone, unique date)
 audit_log  (standalone, user_id/user_name snapshot)
 payroll_locks (month primary key, standalone)
+retired_employee_codes (employee_code primary key, standalone)
 ```
 
 Deleting an employee (admin only) removes: linked `users` rows (explicit delete in route), attendance, leave requests, payroll rows, documents, onboarding + tasks (FK cascades). Department deletion is blocked while any employee references it; `users.employee_id` is `SET NULL`.
@@ -71,6 +72,7 @@ Deleting an employee (admin only) removes: linked `users` rows (explicit delete 
 | `pf_enabled` | INTEGER NOT NULL DEFAULT 1 | Apply PF (12% of basic up to ₹25,000 a month (₹15,000 before October 2026)) on payroll generation |
 | `esi_enabled` | INTEGER NOT NULL DEFAULT 0 | Apply ESI (0.75%, rounded up, when monthly gross ≤ ₹21,000) |
 | `pt_enabled` | INTEGER NOT NULL DEFAULT 1 | Apply professional tax (West Bengal slab) |
+| `eps_enabled` | INTEGER NOT NULL DEFAULT 1 | Pension (EPS) member. Set from the salary when omitted, and once for existing rows on upgrade |
 | `created_at`, `updated_at` | TEXT | |
 
 ### `users`
@@ -142,6 +144,7 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `processed_at` | TEXT | set when status leaves Draft |
 | `payment_date` | TEXT | set when status becomes Paid |
 | `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount` | REAL/INTEGER, nullable | How basic pay was worked out (Q3/Q4); NULL on older payslips |
+| `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi` | REAL, nullable | What the company pays on top of net pay (Q12); NULL on older payslips |
 | `created_at` | TEXT | |
 
 ### `holidays`
@@ -221,6 +224,10 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `done_at` | TEXT | set when completed, cleared on reopen |
 | `position` | INTEGER DEFAULT 0 | template order |
 
+### `retired_employee_codes`
+
+Codes of deleted employees, so `nextEmployeeCode` never gives one out again. Codes deleted before this table existed are not in it.
+
 ### `payroll_locks`
 
 | Column | Type / constraint | Notes |
@@ -252,7 +259,7 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
 
 `server/db.mjs` runs automatically on every server start:
 
-1. **Create tables/indexes** — all 13 tables with `IF NOT EXISTS` (fresh databases get the latest schema; older databases keep their existing tables).
+1. **Create tables/indexes** — all 14 tables with `IF NOT EXISTS` (fresh databases get the latest schema; older databases keep their existing tables).
 2. **`leave_requests` CHECK rebuild** — if the existing table SQL does not include `'Comp Off'`, the table is rebuilt inside a transaction:
    - `PRAGMA foreign_keys = OFF`, `BEGIN`
    - rename `leave_requests` → `leave_requests_legacy`
@@ -260,12 +267,12 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
    - copy all rows (half_day = 0 for legacy rows)
    - drop `leave_requests_legacy`, `COMMIT`, `PRAGMA foreign_keys = ON`
 3. **`ensureColumn(table, column, ddl)`** — checks `PRAGMA table_info(table)` and runs `ALTER TABLE ... ADD COLUMN` when missing:
-   - `employees`: `reporting_manager_id`, `probation_end_date`, `confirmation_date`, `exit_date`, `exit_reason`, `photo`, `pf_enabled`, `esi_enabled`, `pt_enabled`
+   - `employees`: `reporting_manager_id`, `probation_end_date`, `confirmation_date`, `exit_date`, `exit_reason`, `photo`, `pf_enabled`, `esi_enabled`, `pt_enabled`, `eps_enabled`
    - `users`: `must_change_password`, `is_owner` (existing DBs: earliest admin promoted to owner once when added), `token_version`
    - `leave_requests`: `half_day`
-   - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`, `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount`
+   - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`, `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount`, `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi`
    - **N4 backfill (idempotent):** `Resigned` employees without an `exit_date` are given a fixed stored date — `COALESCE(date(updated_at), date(joining_date), date('now'))` — once at startup, never re-derived from today on each request.
-4. New tables (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`) are created by step 1 for old databases automatically.
+4. New tables (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`, `retired_employee_codes`) are created by step 1 for old databases automatically.
 
 **To add a column in future:** add it to the `CREATE TABLE` definition in `db.mjs`, add an `ensureColumn(...)` line, and use it in routes. For new tables, add `CREATE TABLE IF NOT EXISTS` (and include the table in `resetAll` in `seed.mjs`).
 

@@ -9,7 +9,14 @@ import {
 } from './util.mjs';
 import { isWorkingDay, workingDaysInRange } from './calendar.mjs';
 import { ONBOARDING_TEMPLATE } from './onboarding-utils.mjs';
-import { professionalTax, providentFund } from './statutory.mjs';
+import {
+  defaultAllowances,
+  employerProvidentFund,
+  pensionEligible,
+  professionalTax,
+  providentFund,
+  statutoryWages
+} from './statutory.mjs';
 
 const DEPARTMENTS = [
   { name: 'Engineering', code: 'ENG', description: 'Software development, infrastructure and technical operations' },
@@ -177,8 +184,8 @@ export function seedAll(db) {
       INSERT INTO employees
         (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
          designation, joining_date, employment_type, status, monthly_salary,
-         probation_end_date, confirmation_date, exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+         probation_end_date, confirmation_date, exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled, eps_enabled)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `);
 
     EMPLOYEES.forEach((row, index) => {
@@ -193,11 +200,12 @@ export function seedAll(db) {
       const exitDate = status === 'Resigned' ? addDays(today, -45) : null;
       const exitReason = status === 'Resigned' ? 'Better opportunity elsewhere' : '';
       const pfEnabled = type === 'Contract' ? 0 : 1;
+      const epsEnabled = Number(pensionEligible(salary));
       const code = `EMP-${String(index + 1).padStart(4, '0')}`;
       const result = insertEmp.run(
         code, first, last, email, phone, dob, gender, address, deptIds[dept],
         designation, joiningDate, type, status, salary,
-        probationEnd, confirmation, exitDate, exitReason, pfEnabled, 1
+        probationEnd, confirmation, exitDate, exitReason, pfEnabled, 1, epsEnabled
       );
       const id = Number(result.lastInsertRowid);
       employeeIds[email] = id;
@@ -210,6 +218,7 @@ export function seedAll(db) {
         status,
         monthly_salary: salary,
         pf_enabled: pfEnabled,
+        eps_enabled: epsEnabled,
         esi_enabled: 0,
         pt_enabled: 1
       });
@@ -423,8 +432,9 @@ export function seedAll(db) {
     const insertPayroll = db.prepare(`
       INSERT INTO payroll
         (employee_id, month, basic_salary, allowances, bonus, arrears, pf, esi, professional_tax, tds,
-         other_deductions, deductions, net_pay, status, processed_at, payment_date)
-      VALUES (?, ?, ?, ?, 0, 0, ?, 0, ?, 0, 0, ?, ?, 'Paid', ?, ?)
+         other_deductions, deductions, net_pay, status, processed_at, payment_date,
+         employer_eps, employer_epf, employer_edli, employer_admin, employer_esi)
+      VALUES (?, ?, ?, ?, 0, 0, ?, 0, ?, 0, 0, ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, 0)
     `);
     for (const month of [prevPrevMonth, prevMonth]) {
       const end = monthBounds(month).end;
@@ -432,13 +442,19 @@ export function seedAll(db) {
         if (emp.status === 'Resigned') continue;
         if (emp.joining_date > end) continue;
         const basic = emp.monthly_salary;
-        const allowances = Math.round(basic * 0.1);
+        const allowances = defaultAllowances(basic);
         const gross = basic + allowances;
-        const pf = emp.pf_enabled ? providentFund(basic, month) : 0;
+        const pf = emp.pf_enabled ? providentFund(statutoryWages(basic, allowances), month) : 0;
+        const company = emp.pf_enabled
+          ? employerProvidentFund(statutoryWages(basic, allowances), month, Boolean(emp.eps_enabled))
+          : { eps: 0, epf: 0, edli: 0, admin: 0 };
         const pt = emp.pt_enabled ? professionalTax(gross, month) : 0;
         const deductions = pf + pt;
         const net = round2(gross - deductions);
-        insertPayroll.run(emp.id, month, basic, allowances, pf, pt, deductions, net, `${end} 16:30:00`, end);
+        insertPayroll.run(
+          emp.id, month, basic, allowances, pf, pt, deductions, net, `${end} 16:30:00`, end,
+          company.eps, company.epf, company.edli, company.admin
+        );
       }
     }
 

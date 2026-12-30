@@ -62,7 +62,7 @@ export function recomputeOnboardingStatus(onboardingId) {
 export function getOnboardingWithTasks(employeeId) {
   const onboarding = db
     .prepare(
-      `SELECT o.*, e.first_name, e.last_name, e.employee_code, e.designation, e.joining_date, e.photo,
+      `SELECT o.*, e.first_name, e.last_name, e.employee_code, e.designation, e.joining_date, e.photo IS NOT NULL AS has_photo,
               d.name AS department_name, d.code AS department_code
        FROM onboardings o JOIN employees e ON e.id = o.employee_id
        LEFT JOIN departments d ON d.id = e.department_id

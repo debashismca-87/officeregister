@@ -1,0 +1,61 @@
+# Accounting rules and sources
+
+How the portal works out provident fund (PF), ESI and professional tax, where each rule came from, and what a person must still check. The code is `server/statutory.mjs`. Checked on 30 December 2026.
+
+These rules were settled from published sources, not by a licensed accountant. Have a qualified person check the first month's payroll and sign the PF and ESI filings.
+
+## Confirm this first: what the 10% allowance is
+
+The portal pays an allowance of 10% of basic without saying what it is for. PF and ESI are due on "wages", which since 21 November 2025 means everything paid except a fixed list that includes house rent allowance (HRA), conveyance, overtime and commission ([section 2(88) explained by Taxmann](https://www.taxmann.com/post/blog/analysis-definition-of-wages-code-on-social-security)). An allowance that is not on the list counts.
+
+So the portal counts it, for both PF and ESI (Q12). If your salary agreements call it HRA or conveyance, it should not count. Then change `statutoryWages` to return `basic`, and `pensionByDefault` in `client/src/pages/EmployeeForm.jsx` to match.
+
+| Basic | Allowance | PF if it counts (now) | PF if it is HRA |
+|---|---|---|---|
+| 15,000 | 1,500 | 1,980 | 1,800 |
+| 20,000 | 2,000 | 2,640 | 2,400 |
+| 25,000 or more | any | 3,000 | 3,000 |
+
+## Provident fund
+
+| Rule | Amount | Source |
+|---|---|---|
+| Wage limit | 25,000 from October 2026; 15,000 before | S.O. 5109(E), 17 September 2026, as described in the EPFO FAQ below |
+| Staff share | 12% | [EPFO FAQ, question 13](https://www.sgcms.com/regulatory-updates/faqs-by-epfo-wage-ceiling-raised-to-25000/) |
+| Company share | 12%: 8.33% to pension (EPS), the rest to EPF | Same |
+| Insurance (EDLI) and administration | 0.5% each, company only | Same |
+| Minimum administration charge | 500 a month for the company | Same |
+| Members paid on 15,000 before | Move to the new limit | Same, question 7, scenario C |
+
+- **Pension (EPS):** only for people whose wages were within the limit when they joined, or on 17 September 2026. For everyone else the company's whole 12% goes to EPF. The portal sets this from the salary when someone is added and does not change it after a raise. HR can change it on the employee form.
+- **Age 58:** pension contributions stop. HR must untick the pension setting. This comes from general knowledge, not a source checked for this work.
+- **September 2026** has two limits in one month. The portal does not work that out.
+
+## ESI
+
+| Rule | Amount | Source |
+|---|---|---|
+| Staff share | 0.75%, rounded up | [Taxguru, December 2026](https://taxguru.in/corporate-law/esi-contribution-salary-exceeds-rs-21-000-social-security-code.html), citing rule 19(1) of the Social Security (Central) Rules, 2026 |
+| Company share | 3.25%, rounded up separately | Same |
+| Limit | 21,000 of full monthly wages | Same, citing S.O. 6339(E) |
+| Raise above the limit | ESI continues on all wages until 30 September or 31 March | Same, citing S.O. 2351(E) |
+| Average of 176 a day or less | No staff share; the company still pays | [factoHR](https://factohr.com/esi-calculation/) and the ESIC site |
+
+The portal knows someone was already covered from an earlier payslip with ESI in the same period (April to September, October to March). Generate the months in order.
+
+## Professional tax
+
+West Bengal slab from 1 October 2026, Notification 1607-F.T. dated 16 September 2026. It is charged on basic, allowances and bonus. Only secondary sources were checked.
+
+## Deposits
+
+The Payroll page shows the month's totals: what was taken from staff, what the company adds, and the total. PF and ESI are due by the 15th of the next month. The page gives no professional tax due date, because none was confirmed.
+
+The portal does not create the EPFO return (ECR) or the ESIC return, and does not pay anything.
+
+## What HR enters by hand
+
+- ESI for people with disabilities (limit 25,000).
+- PF and ESI on arrears, and on allowances changed on a payslip.
+- Income tax (TDS).
+- Overtime, gratuity and statutory bonus. The portal does not calculate these.

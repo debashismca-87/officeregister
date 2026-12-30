@@ -2,7 +2,16 @@ import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
 import { isPayslipStale, payrollForMonth } from '../payroll-utils.mjs';
-import { employeeEsi, professionalTax, providentFund } from '../statutory.mjs';
+import {
+  PF_MINIMUM_ADMIN_CHARGE,
+  defaultAllowances,
+  employerProvidentFund,
+  esiPeriodStart,
+  esiShares,
+  professionalTax,
+  providentFund,
+  statutoryWages
+} from '../statutory.mjs';
 import {
   isMonthStr,
   monthBounds,
@@ -18,6 +27,7 @@ import { managerUserIds, notifyUsers, userForEmployee } from '../notify.mjs';
 const router = Router();
 router.use(authRequired);
 
+const EMPLOYER_FIELDS = ['employer_eps', 'employer_epf', 'employer_edli', 'employer_admin', 'employer_esi'];
 const STATUS_RANK = { Draft: 0, Processed: 1, Paid: 2 };
 
 function getLock(month) {
@@ -59,19 +69,61 @@ function canChangePayslip(req, res, employeeId, action = 'edit') {
 /** Default amounts for a payslip, from its calculated basic pay. A bonus counts for professional tax only. */
 function defaultAmounts(pay, month, bonus = 0) {
   const { employee, basic_salary: basic, monthly_salary: salary } = pay;
-  const allowances = Math.round(basic * 0.1);
-  const gross = basic + allowances;
+  const allowances = defaultAllowances(basic);
+  const wages = statutoryWages(basic, allowances);
+  const esi = employee.esi_enabled
+    ? esiShares({
+        wages,
+        fullWages: statutoryWages(salary, defaultAllowances(salary)),
+        paidDays: pay.employed_days - pay.unpaid_days,
+        covered: contributedThisEsiPeriod(employee.id, month)
+      })
+    : { employee: 0, employer: 0 };
+  const company = employee.pf_enabled
+    ? employerProvidentFund(wages, month, Boolean(employee.eps_enabled))
+    : { eps: 0, epf: 0, edli: 0, admin: 0 };
   return {
     allowances,
-    pf: employee.pf_enabled ? providentFund(basic, month) : 0,
-    esi: employee.esi_enabled
-      ? employeeEsi({
-          gross,
-          fullGross: salary + Math.round(salary * 0.1),
-          paidDays: pay.employed_days - pay.unpaid_days
-        })
-      : 0,
-    pt: employee.pt_enabled ? professionalTax(gross + bonus, month) : 0
+    pf: employee.pf_enabled ? providentFund(wages, month) : 0,
+    esi: esi.employee,
+    pt: employee.pt_enabled ? professionalTax(basic + allowances + bonus, month) : 0,
+    // In the order of the employer_* columns: EPS, EPF, EDLI, administration charges, ESI.
+    employer: [company.eps, company.epf, company.edli, company.admin, esi.employer]
+  };
+}
+
+/** Whether an earlier payslip in the same ESI contribution period has ESI on it. */
+function contributedThisEsiPeriod(employeeId, month) {
+  return Boolean(
+    db
+      .prepare(
+        `SELECT 1 AS x FROM payroll
+         WHERE employee_id = ? AND month >= ? AND month < ? AND (esi > 0 OR employer_esi > 0) LIMIT 1`
+      )
+      .get(employeeId, esiPeriodStart(month), month)
+  );
+}
+
+/** What the company has to deposit for the month: staff deductions plus its own share. */
+function depositsFor(rows, totals) {
+  const members = rows.filter((row) => row.pf > 0 || row.employer_epf > 0).length;
+  // EPFO takes whole rupees per account, and at least 500 for administration in a month with members.
+  const edli = Math.round(totals.employer_edli);
+  const admin = members > 0 ? Math.max(PF_MINIMUM_ADMIN_CHARGE, Math.round(totals.employer_admin)) : 0;
+  return {
+    pf: {
+      members,
+      employee: totals.pf,
+      eps: totals.employer_eps,
+      epf: totals.employer_epf,
+      edli,
+      admin,
+      total: round2(totals.pf + totals.employer_eps + totals.employer_epf + edli + admin)
+    },
+    esi: { employee: totals.esi, employer: totals.employer_esi, total: round2(totals.esi + totals.employer_esi) },
+    professional_tax: totals.professional_tax,
+    // Payslips made before the employer's share was recorded.
+    incomplete: rows.filter((row) => row.employer_epf === null).length
   };
 }
 
@@ -79,7 +131,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
   const month = isMonthStr(req.query.month) ? req.query.month : monthOf(todayStr());
   const rows = db
     .prepare(
-      `SELECT p.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo,
+      `SELECT p.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo IS NOT NULL AS has_photo,
               d.name AS department_name, d.code AS department_code,
               (SELECT u.role FROM users u WHERE u.employee_id = p.employee_id LIMIT 1) AS portal_role
        FROM payroll p JOIN employees e ON e.id = p.employee_id
@@ -98,6 +150,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
       acc.esi = round2(acc.esi + Number(row.esi));
       acc.professional_tax = round2(acc.professional_tax + Number(row.professional_tax));
       acc.tds = round2(acc.tds + Number(row.tds));
+      for (const field of EMPLOYER_FIELDS) acc[field] = round2(acc[field] + Number(row[field]));
       acc.other_deductions = round2(acc.other_deductions + Number(row.other_deductions));
       acc.deductions = round2(acc.deductions + Number(row.deductions));
       acc.net = round2(acc.net + Number(row.net_pay));
@@ -115,6 +168,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
       esi: 0,
       professional_tax: 0,
       tds: 0,
+      ...Object.fromEntries(EMPLOYER_FIELDS.map((field) => [field, 0])),
       other_deductions: 0,
       deductions: 0,
       net: 0,
@@ -133,6 +187,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
     month,
     rows,
     totals,
+    deposits: depositsFor(rows, totals),
     activeEmployees: pay.size,
     missing: [...pay.keys()].filter((id) => !generated.has(id)).length,
     locked: Boolean(lock?.locked),
@@ -184,8 +239,9 @@ router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
     `INSERT OR IGNORE INTO payroll
       (employee_id, month, basic_salary, allowances, bonus, arrears, pf, esi, professional_tax,
        tds, other_deductions, deductions, net_pay, status,
-       monthly_salary, month_days, employed_days, unpaid_days, unpaid_amount)
-     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, 0, 0, ?, ?, 'Draft', ?, ?, ?, ?, ?)`
+       monthly_salary, month_days, employed_days, unpaid_days, unpaid_amount,
+       employer_eps, employer_epf, employer_edli, employer_admin, employer_esi)
+     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, 0, 0, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   let created = 0;
@@ -193,12 +249,13 @@ router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
   try {
     for (const pay of employees) {
       const basic = pay.basic_salary;
-      const { allowances, pf, esi, pt } = defaultAmounts(pay, month);
+      const { allowances, pf, esi, pt, employer } = defaultAmounts(pay, month);
       const deductions = round2(pf + esi + pt);
       const net = round2(basic + allowances - deductions);
       const result = insert.run(
         pay.employee.id, month, basic, allowances, pf, esi, pt, deductions, net,
-        pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount
+        pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount,
+        ...employer
       );
       created += Number(result.changes);
     }
@@ -349,7 +406,9 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
     return res.status(409).json({ error: 'Paid payslips are locked and cannot be edited.' });
   }
 
-  const numericFields = ['allowances', 'bonus', 'arrears', 'pf', 'esi', 'professional_tax', 'tds', 'other_deductions'];
+  const numericFields = [
+    'allowances', 'bonus', 'arrears', 'pf', 'esi', 'professional_tax', 'tds', 'other_deductions', ...EMPLOYER_FIELDS
+  ];
   const values = {
     allowances: Number(row.allowances),
     bonus: Number(row.bonus),
@@ -358,13 +417,14 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
     esi: Number(row.esi),
     professional_tax: Number(row.professional_tax),
     tds: Number(row.tds),
-    other_deductions: Number(row.other_deductions)
+    other_deductions: Number(row.other_deductions),
+    ...Object.fromEntries(EMPLOYER_FIELDS.map((field) => [field, row[field]]))
   };
   for (const field of numericFields) {
     if (body[field] !== undefined) {
       const num = Number(body[field]);
       if (!Number.isFinite(num) || num < 0) {
-        return res.status(400).json({ error: `${field.replace('_', ' ')} must be a number of 0 or more.` });
+        return res.status(400).json({ error: `${field.replaceAll('_', ' ')} must be a number of 0 or more.` });
       }
       values[field] = round2(num);
     }
@@ -395,7 +455,8 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
     `UPDATE payroll SET
        allowances = ?, bonus = ?, arrears = ?, pf = ?, esi = ?, professional_tax = ?, tds = ?,
        other_deductions = ?, deductions = ?, net_pay = ?, status = ?, notes = ?,
-       processed_at = ?, payment_date = ?
+       processed_at = ?, payment_date = ?,
+       ${EMPLOYER_FIELDS.map((field) => `${field} = ?`).join(', ')}
      WHERE id = ?`
   ).run(
     values.allowances,
@@ -412,6 +473,7 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
     notes,
     processedAt,
     paymentDate,
+    ...EMPLOYER_FIELDS.map((field) => values[field]),
     id
   );
 
@@ -458,7 +520,7 @@ router.post('/:id/recalculate', requireRole('admin', 'hr'), (req, res) => {
     return res.status(409).json({ error: `This employee was not employed in ${row.month}, so there is nothing to pay.` });
   }
 
-  const { allowances, pf, esi, pt } = defaultAmounts(pay, row.month, Number(row.bonus));
+  const { allowances, pf, esi, pt, employer } = defaultAmounts(pay, row.month, Number(row.bonus));
   const deductions = round2(pf + esi + pt + Number(row.tds) + Number(row.other_deductions));
   const net = round2(pay.basic_salary + allowances + Number(row.bonus) + Number(row.arrears) - deductions);
   if (net < 0) {
@@ -466,11 +528,12 @@ router.post('/:id/recalculate', requireRole('admin', 'hr'), (req, res) => {
   }
   db.prepare(
     `UPDATE payroll SET basic_salary = ?, allowances = ?, pf = ?, esi = ?, professional_tax = ?, deductions = ?,
-       net_pay = ?, monthly_salary = ?, month_days = ?, employed_days = ?, unpaid_days = ?, unpaid_amount = ?
+       net_pay = ?, monthly_salary = ?, month_days = ?, employed_days = ?, unpaid_days = ?, unpaid_amount = ?,
+       ${EMPLOYER_FIELDS.map((field) => `${field} = ?`).join(', ')}
      WHERE id = ?`
   ).run(
     pay.basic_salary, allowances, pf, esi, pt, deductions, net,
-    pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount, id
+    pay.monthly_salary, pay.month_days, pay.employed_days, pay.unpaid_days, pay.unpaid_amount, ...employer, id
   );
   logAudit(
     req,

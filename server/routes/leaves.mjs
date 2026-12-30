@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
-import { getLeaveBalances, leaveDaysByYear } from '../leave-utils.mjs';
+import { approvalNote, getLeaveBalances, leaveDaysByYear } from '../leave-utils.mjs';
 import {
   countWorkdaysWithHolidays,
   isWorkingDay,
@@ -26,9 +26,6 @@ const router = Router();
 router.use(authRequired);
 
 const LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected', 'Cancelled'];
-
-/** The note written on attendance when leave is approved; cancelling only clears rows that still carry it. */
-const approvalNote = (leave) => `Approved ${leave.leave_type.toLowerCase()} leave${leave.half_day ? ' (half day)' : ''}`;
 
 /**
  * Nobody decides on their own leave except a sole active company owner (Q9), and HR/administrator
@@ -58,7 +55,7 @@ router.get('/', (req, res) => {
   const status = str(req.query.status);
 
   let sql = `
-    SELECT l.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo,
+    SELECT l.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo IS NOT NULL AS has_photo,
            d.name AS department_name, d.code AS department_code, u.name AS reviewed_by_name,
            (SELECT tu.role FROM users tu WHERE tu.employee_id = l.employee_id LIMIT 1) AS employee_portal_role
     FROM leave_requests l
@@ -249,9 +246,19 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
     return res.status(409).json({ error: 'This request has already been reviewed.' });
   }
 
-  const employee = db.prepare('SELECT first_name, last_name FROM employees WHERE id = ?').get(leave.employee_id);
+  const employee = db
+    .prepare('SELECT first_name, last_name, status, exit_date FROM employees WHERE id = ?')
+    .get(leave.employee_id);
 
   if (status === 'Approved') {
+    if (employee.status === 'Resigned' && leave.end_date > employee.exit_date) {
+      return res.status(400).json({
+        error: `This leave runs past the employee's exit date (${employee.exit_date}). Reject it, or ask for new dates.`
+      });
+    }
+    if (Number(leave.days) <= 0) {
+      return res.status(400).json({ error: 'These dates are now company holidays, so no leave is needed. Reject the request.' });
+    }
     const entitlement = LEAVE_ENTITLEMENTS[leave.leave_type];
     if (entitlement !== null) {
       for (const [year, needed] of Object.entries(leaveDaysByYear(leave))) {
@@ -275,10 +282,9 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
 
     if (status === 'Approved') {
       const upsert = db.prepare(
-        `INSERT INTO attendance (employee_id, date, status, check_in, check_out, notes)
-         VALUES (?, ?, ?, NULL, NULL, ?)
-         ON CONFLICT (employee_id, date) DO UPDATE SET
-           status = excluded.status, check_in = NULL, check_out = NULL, notes = excluded.notes`
+        // Any check-in and check-out times already recorded for the day are kept.
+        `INSERT INTO attendance (employee_id, date, status, notes) VALUES (?, ?, ?, ?)
+         ON CONFLICT (employee_id, date) DO UPDATE SET status = excluded.status, notes = excluded.notes`
       );
       const dates = leave.half_day
         ? isWorkingDay(leave.start_date)

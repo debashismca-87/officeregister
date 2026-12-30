@@ -17,7 +17,7 @@ export function payrollForMonth(month, employeeId = null) {
 
   const employees = db
     .prepare(
-      `SELECT id, first_name, last_name, employee_code, monthly_salary, pf_enabled, esi_enabled, pt_enabled,
+      `SELECT id, first_name, last_name, employee_code, monthly_salary, pf_enabled, eps_enabled, esi_enabled, pt_enabled,
               joining_date, status, exit_date
        FROM employees
        WHERE joining_date <= ? AND (status != 'Resigned' OR exit_date >= ?)${only('id')} ORDER BY id`

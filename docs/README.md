@@ -12,7 +12,8 @@ This folder contains the complete documentation for the Chakraborty Enterprise e
 | [Features & user guide](./features.md) | Step-by-step usage for Admin/HR and Employee roles, plus cross-cutting features (notifications, command palette, audit, documents) |
 | [API reference](./api-reference.md) | All REST endpoints, permissions, payloads, responses, error shapes, import formats, examples |
 | [Business rules](./business-rules.md) | Holidays-aware working days, leave/comp-off/half-day rules, statutory payroll formulas, onboarding rules, notifications/audit catalogues, limits |
-| [Testing & CI](./testing.md) | API integration suite (409 checks), agent-browser UI regression tests (42 checks), CI workflow, manual QA checklist |
+| [Accounting rules](./accounting-rules.md) | PF, ESI and professional tax: rules, sources, and what to confirm before filing |
+| [Testing & CI](./testing.md) | API integration suite (472 checks), agent-browser UI regression tests (53 checks), CI workflow, manual QA checklist |
 | [UI & design](./ui-design.md) | Product UI conventions, design tokens, responsive behavior, print, accessibility, design check status |
 | [Troubleshooting](./troubleshooting.md) | Common problems and fixes (ports, Node version, rate limit, locked payroll, migrations, uploads, backups) |
 
@@ -32,7 +33,7 @@ Outside this folder:
 | Database | SQLite through Node's built-in `node:sqlite` (`DatabaseSync`) — single file `server/data/officeregister.db` |
 | Auth | Email + password (scrypt), JWT Bearer tokens (12h), roles `admin`, `hr`, `employee` |
 | Currency | INR (₹) |
-| Runtime requirement | Node.js **22.5+** (tested on Node 26) |
+| Runtime requirement | Node.js **22.13+** (tested on Node 26) |
 | Ports | API/dev server `4000`; Vite dev server `5173`; integration tests `4999` (isolated) |
 | Demo logins | `admin@chakraborty.in / Admin@123`, `hr@chakraborty.in / Hr@1234`, `priya.sen@chakraborty.in / Welcome@123` |
 

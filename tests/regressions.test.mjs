@@ -77,7 +77,7 @@ const login = async (email, password) => (await call('POST', '/auth/login', null
 
 const server = spawn(process.execPath, ['server/index.mjs'], {
   cwd: root,
-  env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, JWT_SECRET: 'regression-test-secret', SEED_DEMO_DATA: '1' },
+  env: { ...process.env, PORT: String(PORT), DB_PATH: dbPath, JWT_SECRET: 'regression-test-secret', SEED_DEMO_DATA: '1', AUTO_BACKUP: 'off' },
   stdio: 'ignore'
 });
 const serverExit = new Promise((resolve) => server.on('exit', resolve));

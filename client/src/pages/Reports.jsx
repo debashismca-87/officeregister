@@ -711,13 +711,16 @@ function PayrollReport() {
 function ActivityReport() {
   const toast = useToast();
   const [entity, setEntity] = useState('All');
-  const { data, loading, error, retry } = useAsyncData(async () => api('/audit?limit=250'), []);
+  const { data, loading, error, retry } = useAsyncData(
+    async () => api(`/audit?limit=250${entity === 'All' ? '' : `&entityType=${encodeURIComponent(entity)}`}`),
+    [entity]
+  );
 
   if (error) return <ErrorBlock message={error} onRetry={retry} />;
   if (loading && !data) return <LoadingBlock label="Loading activity log" />;
   if (!data) return null;
 
-  const rows = entity === 'All' ? data.items : data.items.filter((item) => item.entity_type === entity);
+  const rows = data.items;
 
   function exportCsv() {
     downloadCsv(
@@ -751,7 +754,8 @@ function ActivityReport() {
           ))}
         </select>
         <span className="panel-caption">
-          Latest {data.items.length} recorded actions{data.total > data.items.length ? ` of ${data.total}` : ''}.
+          Latest {data.items.length} {entity === 'All' ? '' : `${entity} `}actions
+          {data.total > data.items.length ? ` of ${data.total}` : ''}.
         </span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={exportCsv} disabled={rows.length === 0}>
           <Download size={14} aria-hidden="true" /> Export CSV

@@ -1,9 +1,9 @@
 /**
- * Employee statutory deductions (owner decision Q5, answered 30 December 2026).
- * No database access, so tests can call these directly.
+ * Provident fund, ESI and professional tax (owner decisions Q5, Q11 and Q12).
+ * No database access, so tests can call these directly. Sources are in docs/accounting-rules.md.
  *
- * Not handled here: the employer's shares, the 25,000 ESI limit for persons with disabilities, and
- * ESI continuing to the end of a contribution period after a raise. HR enters those by hand.
+ * Not handled here, so HR enters them by hand: the split month of September 2026, the 25,000 ESI
+ * limit for persons with disabilities, arrears and statutory overtime.
  */
 
 // West Bengal professional tax on the month's gross: [gross up to, tax]. Newest schedule first.
@@ -20,28 +20,73 @@ const PF_WAGE_LIMITS = [
   { from: '', limit: 15000 }
 ];
 const PF_RATE = 0.12;
+export const PF_MINIMUM_ADMIN_CHARGE = 500;
 
 const ESI_WAGE_LIMIT = 21000;
 const ESI_LOW_DAILY_WAGE = 176;
 
+const ALLOWANCE_RATE = 0.1;
+
+const paise = (amount) => Math.round(amount * 100) / 100;
+
 /** The entry in force for a payroll month (YYYY-MM); lists are newest first. */
 const inForce = (list, month) => list.find((entry) => month >= entry.from);
+
+export const defaultAllowances = (basic) => Math.round(basic * ALLOWANCE_RATE);
+
+/**
+ * Wages for PF and ESI under section 2(88) of the Code on Social Security, 2020 (Q12). Only listed
+ * heads such as HRA and conveyance are left out, and the portal's allowance is not named as one of
+ * them, so it counts. If the salary agreements call it HRA or conveyance, return `basic` here.
+ */
+export const statutoryWages = (basic, allowances) => basic + allowances;
 
 export function professionalTax(gross, month) {
   const { slabs } = inForce(PROFESSIONAL_TAX, month);
   return slabs.find(([upTo]) => gross <= upTo)[1];
 }
 
-export function providentFund(basic, month) {
-  return Math.round(Math.min(basic, inForce(PF_WAGE_LIMITS, month).limit) * PF_RATE);
+const pfWages = (wages, month) => Math.min(wages, inForce(PF_WAGE_LIMITS, month).limit);
+
+/** Employee's provident fund share. */
+export function providentFund(wages, month) {
+  return Math.round(pfWages(wages, month) * PF_RATE);
 }
 
 /**
- * Employee share: 0.75% of the pay earned, rounded up to the next rupee. The limit is checked on
- * the full month's gross, so unpaid days never bring someone into ESI. Bonus counts for neither.
+ * Employer's side of provident fund: a matching 12%, of which 8.33% goes to pension (EPS) for
+ * pension members, plus 0.5% insurance (EDLI) and 0.5% administration charges.
  */
-export function employeeEsi({ gross, fullGross, paidDays }) {
-  if (fullGross > ESI_WAGE_LIMIT || gross <= ESI_LOW_DAILY_WAGE * paidDays) return 0;
-  // Whole paise first: gross * 0.0075 can land just above a whole rupee and round up wrongly.
-  return Math.ceil((Math.round(gross * 100) * 75) / 1_000_000);
+export function employerProvidentFund(wages, month, pensionMember) {
+  const base = pfWages(wages, month);
+  const eps = pensionMember ? Math.round((base * 833) / 10000) : 0;
+  return { eps, epf: providentFund(wages, month) - eps, edli: paise(base * 0.005), admin: paise(base * 0.005) };
+}
+
+/** Pension membership needs wages within the current limit on joining, or on 17 September 2026. */
+export function pensionEligible(monthlySalary) {
+  return statutoryWages(monthlySalary, defaultAllowances(monthlySalary)) <= PF_WAGE_LIMITS[0].limit;
+}
+
+// Whole paise first: wages * 0.0075 can land just above a whole rupee and round up wrongly.
+const roundedUp = (wages, basisPoints) => Math.ceil((Math.round(wages * 100) * basisPoints) / 1_000_000);
+
+/**
+ * ESI shares: 0.75% and 3.25% of the wages earned, each rounded up to the next rupee. The limit is
+ * checked on the full month's wages, so unpaid days never bring someone in. `covered` means they
+ * already contributed in this contribution period, so they stay in until it ends, on all their wages.
+ */
+export function esiShares({ wages, fullWages, paidDays, covered = false }) {
+  if (fullWages > ESI_WAGE_LIMIT && !covered) return { employee: 0, employer: 0 };
+  return {
+    employee: wages <= ESI_LOW_DAILY_WAGE * paidDays ? 0 : roundedUp(wages, 75),
+    employer: roundedUp(wages, 325)
+  };
+}
+
+/** First month of the ESI contribution period (April to September, October to March). */
+export function esiPeriodStart(month) {
+  const [year, number] = month.split('-').map(Number);
+  if (number >= 10) return `${year}-10`;
+  return number >= 4 ? `${year}-04` : `${year - 1}-10`;
 }

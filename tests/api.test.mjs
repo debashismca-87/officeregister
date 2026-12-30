@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const testDb = path.join(root, 'server', 'data', 'test-officeregister.db');
+// The scratch database lives in server/data, beside the real backups.
+process.env.AUTO_BACKUP = 'off';
 const PORT = 4999;
 const base = `http://localhost:${PORT}/api`;
 const TEST_JWT_SECRET = 'chakraborty-enterprise-integration-test-secret';

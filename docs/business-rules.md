@@ -8,6 +8,7 @@ Implemented in `server/calendar.mjs` and `server/util.mjs`.
 
 - The working week is **Monday–Friday**. Saturdays and Sundays are never working days.
 - Any date present in the `holidays` table is **not** a working day.
+- Adding, moving, importing or deleting a holiday counts pending and approved leave across that date again (`syncLeaveWithHoliday`), and adds or clears its attendance mark. The API returns `leave_updated`.
 - `workingDaysInRange(start, end)` returns the sorted list of dates in the inclusive range that are neither weekends nor holidays.
 - `countWorkdaysWithHolidays(start, end)` returns that list's length.
 - `isWorkingDay(date)` is false for weekends and holidays.
@@ -54,7 +55,7 @@ Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, constants i
 - On **Approval**, capped types are re-checked: `used + days > entitlement` → 400 (used excludes this pending request because it is not approved yet).
 - In one transaction:
   - set `status`, `reviewed_by`, `reviewed_at`, `review_note` (≤ 500 chars);
-  - on approval, for each date to mark (all working days in range, or the single date for a half-day request): upsert attendance `(employee_id, date)` with `status = 'Leave'` (or `'Half Day'` for half-day), `check_in = NULL`, `check_out = NULL`, `notes = 'Approved <type> leave[ (half day)]'`. Weekends and holidays are skipped; an existing record on that date is replaced.
+  - on approval, for each date to mark (all working days in range, or the single date for a half-day request): upsert attendance `(employee_id, date)` with `status = 'Leave'` (or `'Half Day'` for half-day), keeping any check-in and check-out times, `notes = 'Approved <type> leave[ (half day)]'`. Weekends and holidays are skipped. Approval is refused when the leave runs past the employee's exit date, or when its days have all become holidays.
 - Audit "approved leave"/"rejected leave" with details.
 - Notify the employee's linked user (if any) with title "Leave approved"/"Leave rejected" and body containing type, half-day note, date range and review note.
 - Rejection leaves attendance untouched.
@@ -71,6 +72,7 @@ Implemented in `server/routes/attendance.mjs` and `server/util.mjs`.
 
 - **Statuses:** `Present`, `WFH`, `Half Day`, `Leave`, `Absent`.
 - **One record per employee per date** (`UNIQUE(employee_id, date)`); manager marking is an upsert replacing status, times and notes.
+- **Marking is refused** for a future date, before the joining date, after the exit date, or when check-out is before check-in.
 - **Check-in** (`POST /attendance/check-in`):
   - requires a linked employee profile (400 otherwise), employee employed today via `isEmployedOn` — Resigned staff may check in up to and including their exit date, after it 400, no Approved leave covering today (400), no existing `check_in` today (409);
   - stores today's date, status `Present` (if an existing record is `WFH`, it stays `WFH`; otherwise it becomes `Present`), `check_in = HH:MM` local time.
@@ -95,7 +97,7 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
 - Unpaid days, on working days only: approved Unpaid leave (half day = 0.5) and days marked Absent. A later attendance correction wins over the leave. A Half Day mark without unpaid leave is not deducted.
 - Unmarked past working days are **not** deducted. `GET /payroll/preview` lists them and the Generate dialog shows them.
 - Draft and Processed payslips are flagged `stale` when salary, dates, leave or attendance change later. `POST /payroll/:id/recalculate` updates them: allowances, PF, ESI and professional tax return to defaults; bonus, arrears, TDS, other deductions and notes stay. Paid payslips never change and are not flagged.
-- Allowances, PF and professional tax use the reduced basic. The ESI limit is checked against the full monthly gross. Rates are in `server/statutory.mjs` (Q5).
+- Allowances, PF and professional tax use the reduced basic. The ESI limit is checked against the full monthly wages. Rates are in `server/statutory.mjs`; sources are in [Accounting rules](./accounting-rules.md).
 
 ### Generation (`POST /payroll/generate`)
 
@@ -106,10 +108,12 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
   - `allowances = round(basic × 0.10)`
   - `bonus = 0`, `arrears = 0`, `tds = 0`, `other_deductions = 0`
   - `pf` = if `pf_enabled`: `round(min(basic, limit) × 0.12)` else 0. The limit is 25,000 from October 2026 (at most 3,000) and 15,000 before (at most 1,800). September 2026 changed limit on the 17th; HR works out that split by hand
-  - `esi` = if `esi_enabled` and full-month gross `<= 21000`: 0.75% of `basic + allowances` earned, rounded **up** to the next rupee; else 0. Also 0 when the average is ₹176 a day or less. Bonus is not counted
+  - PF and ESI wages = `basic + allowances` (Q12)
+  - `esi` = if `esi_enabled` and full-month wages `<= 21000`, or ESI was paid earlier in the same contribution period: 0.75% of the wages earned, rounded **up**; else 0. Also 0 when the average is ₹176 a day or less. Bonus is not counted
   - `professional_tax` = if `pt_enabled`: the West Bengal slab for `basic + allowances + bonus`. From October 2026: up to 20,000 nil; 30,000 → 100; 50,000 → 140; 1,00,000 → 170; above → 208. Earlier months: 10,000 nil; 15,000 → 110; 25,000 → 130; 40,000 → 150; above → 200
   - Editing a bonus does not change professional tax automatically; HR checks the slab
-  - Entered by hand: ESI for persons with disabilities (limit 25,000), and ESI that continues to the end of a contribution period after a raise. Employer shares are not calculated
+  - Company shares, stored as `employer_*` and never taken from net pay: EPS 8.33% of PF wages when `eps_enabled`, EPF the rest of 12%, EDLI 0.5%, administration 0.5% (at least 500 a month for the company), ESI 3.25% rounded up
+  - Entered by hand: ESI for persons with disabilities (limit 25,000)
   - `deductions = pf + esi + professional_tax`
   - `net_pay = basic + allowances + bonus + arrears − deductions`
   - `status = 'Draft'`
@@ -119,7 +123,7 @@ Implemented in `server/payroll-utils.mjs` (`payrollForMonth`).
 ### Editing (`PATCH /payroll/:id`)
 
 - Month must be unlocked (409) and the row must not be `Paid` (409).
-- Amount fields: `allowances`, `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions` — each must be a finite number ≥ 0 (rounded to 2 decimals); omitted fields keep their current values.
+- Amount fields: `allowances`, `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, and the five `employer_*` fields — each must be a finite number ≥ 0 (rounded to 2 decimals); omitted fields keep their current values.
 - `deductions` is always recomputed as the sum of the five deduction fields (even when only retained values are used).
 - `net_pay = basic + allowances + bonus + arrears − deductions`; `< 0` → 400.
 - `status`: Draft → Draft/Processed/Paid; Processed → Processed/Paid; Paid → blocked entirely by the paid lock. Moving backwards is 400.
@@ -173,9 +177,9 @@ Template (`ONBOARDING_TEMPLATE` in `server/onboarding-utils.mjs`), in order:
 
 Implemented in `server/routes/employees.mjs`.
 
-- **Employee code:** `EMP-` + zero-padded (4) next number = `MAX(numeric suffix) + 1` among `employee_code LIKE 'EMP-%'`.
+- **Employee code:** `EMP-` + zero-padded (4) next number. Codes of deleted employees are kept in `retired_employee_codes` and never used again.
 - **Email:** lowercased, unique across employees; when a linked portal user exists and the employee's email changes, the login email is updated in the same transaction (must remain unique among users). Creating an employee with a login also requires the email to be unused on `users`.
-- **Reporting manager:** optional; must be an existing employee; on update cannot be the employee themselves.
+- **Reporting manager:** optional; must be an existing employee; on update cannot be the employee themselves or anyone who already reports to them, directly or through others.
 - **Dates:** `dob`, `joining_date`, `probation_end_date`, `confirmation_date`, `exit_date` (when provided) must be valid calendar dates.
 - **Status / exit:** exit fields are stored as sent; the client clears exit date/reason unless status is Resigned. **An exit date can only be set when status is Resigned, and cannot be before the joining date** (400). Leave cannot end after the exit date. **An exit date is required whenever status is Resigned** (create, update and CSV import — 400 `"An exit date is required when marking an employee as Resigned."`). Resigned employees stay in the attendance register, leave list, reports and dashboard until their exit date, get a final part-month payslip, but are excluded from the onboarding workspace; they can still be listed and edited. **Only a company owner may change `status` or `exit_date` for an employee linked to an HR or administrator login (403 for HR and non-owner admins), and nobody may resign the last active company owner through the employee record (400 `"At least one active company owner is required."`).** Portal access for a resigned employee follows the exit-date rule under Authentication below. Changing the employee email syncs the linked login email **only when the employee's own email changes**; changing an administrator's login email through the employee record is admin-only (403 for HR), and changing a company owner's login email is owner-only (403). Salary and statutory flags cannot be changed by the employee themselves (403), and changes for HR/administrator records require a company owner (403).
 - **Portal login (create):** `create_login` requires password ≥ 10 chars; role employee/hr/admin; only a company owner may grant the `hr` or `admin` portal role (all callers, including non-owner admins, get 403); creates `users` row with `must_change_password = 1` and `active = 1`.
@@ -254,8 +258,8 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 | Leave entitlements | Casual 12, Sick 10, Earned 15, Comp Off/Unpaid uncapped | util.mjs |
 | Late threshold | `09:45` | util.mjs |
 | Overtime threshold | `18:30` | util.mjs |
-| PF | 12% of basic up to 25000 (15000 before October 2026) | statutory.mjs |
-| ESI | 0.75% of earned gross, rounded up, when enabled and full-month gross ≤ 21000 | statutory.mjs |
+| PF | 12% of basic plus allowances up to 25000 (15000 before October 2026) | statutory.mjs |
+| ESI | 0.75% of earned basic plus allowances, rounded up, when enabled and full-month wages ≤ 21000 or already covered this period | statutory.mjs |
 | Professional tax | West Bengal slab on the month's gross, by month | statutory.mjs |
 | Payroll gross | basic + allowances + bonus (+ arrears for net) | payroll.mjs |
 | Payroll net | basic + allowances + bonus + arrears − (pf + esi + pt + tds + other) | payroll.mjs |

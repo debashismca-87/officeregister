@@ -37,6 +37,8 @@ export async function startTestServer({ port, dbPath, env = {} }) {
       DB_PATH: dbPath,
       JWT_SECRET: 'ui-test-jwt-secret-do-not-use-in-production',
       SEED_DEMO_DATA: '1',
+      // Scratch databases live in server/data, beside the real backups.
+      AUTO_BACKUP: 'off',
       ...env
     },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -131,7 +133,8 @@ export function requireAgentBrowser(testFile) {
 
 /** Creates a small agent-browser driver bound to its own named browser session. */
 export function createBrowser(session) {
-  const env = { ...process.env, AGENT_BROWSER_SESSION: session };
+  // A new name each run: a session left over from an interrupted run can refuse every command.
+  const env = { ...process.env, AGENT_BROWSER_SESSION: `${session}-${process.pid}` };
   const exe = resolveAgentBrowser();
 
   /**

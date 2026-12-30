@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, hasData } from './db.mjs';
 import { seedAll } from './seed.mjs';
+import { startAutomaticBackups } from './backup.mjs';
 import authRoutes from './routes/auth.mjs';
 import departmentRoutes from './routes/departments.mjs';
 import employeeRoutes from './routes/employees.mjs';
@@ -63,6 +64,7 @@ app.use((req, res, next) => {
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
   );
+  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
 
@@ -91,7 +93,7 @@ app.get('/api/health', (req, res) => {
   } catch {
     dbOk = false;
   }
-  res.json({ ok: dbOk, service: 'chakraborty-enterprise-portal' });
+  res.status(dbOk ? 200 : 503).json({ ok: dbOk, service: 'chakraborty-enterprise-portal' });
 });
 
 app.use('/api/auth', authRoutes);
@@ -139,6 +141,27 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => {
+const HOST = String(process.env.HOST || '').trim() || undefined;
+const server = app.listen(PORT, HOST, (err) => {
+  if (err) {
+    console.error(`The portal could not start on port ${PORT}: ${err.message}`);
+    process.exit(1);
+  }
   console.log(`Chakraborty Enterprise API listening on http://localhost:${PORT}`);
+  startAutomaticBackups();
 });
+
+// Finish the requests in progress, then close the database, so a restart never cuts one off.
+let stopping = false;
+function shutDown() {
+  if (stopping) return;
+  stopping = true;
+  server.close(() => {
+    db.close();
+    process.exit(0);
+  });
+  server.closeIdleConnections();
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+process.on('SIGTERM', shutDown);
+process.on('SIGINT', shutDown);

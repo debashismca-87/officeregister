@@ -98,8 +98,6 @@ function LeaveApprovals() {
       toast.success('Leave cancelled and the balance restored.');
       setCancelling(null);
       setReloadKey((n) => n + 1);
-    } catch (err) {
-      toast.error(err.message);
     } finally {
       setCancelBusy(false);
     }
@@ -221,7 +219,7 @@ function LeaveApprovals() {
                             first={leave.first_name}
                             last={leave.last_name}
                             deptCode={leave.department_code}
-                            photo={leave.photo}
+                            photoOf={leave.has_photo ? leave.employee_id : null}
                           />
                           <div className="entity-text">
                             <span className="entity-name-plain">
@@ -393,7 +391,7 @@ function ReviewModal({ leave, onClose, onReviewed }) {
           first={leave.first_name}
           last={leave.last_name}
           deptCode={leave.department_code}
-          photo={leave.photo}
+          photoOf={leave.has_photo ? leave.employee_id : null}
         />
         <div>
           <p className="list-item-title">

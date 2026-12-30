@@ -23,3 +23,14 @@ jobs:
 
       - name: Run API integration tests
         run: npm test
+
+      - name: Check for known vulnerabilities
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Install the browser used by the UI tests
+        run: |
+          npm install -g agent-browser@0.39.2
+          agent-browser install --with-deps
+
+      - name: Run browser tests
+        run: npm run test:ui

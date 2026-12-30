@@ -1,0 +1,545 @@
+import { Router } from 'express';
+import { db, nextEmployeeCode } from '../db.mjs';
+import { authRequired, hashPassword, requireRole } from '../auth.mjs';
+import {
+  EMPLOYEE_STATUSES,
+  EMPLOYMENT_TYPES,
+  ROLES,
+  isDateStr,
+  isValidEmail,
+  nowStamp,
+  str,
+  toNumber
+} from '../util.mjs';
+import { logAudit } from '../audit.mjs';
+import { managerUserIds, notifyUsers } from '../notify.mjs';
+import { createOnboardingForEmployee } from '../onboarding-utils.mjs';
+
+const router = Router();
+router.use(authRequired);
+
+const EMPLOYEE_SELECT = `
+  SELECT e.*, d.name AS department_name, d.code AS department_code,
+    (SELECT u.role FROM users u WHERE u.employee_id = e.id LIMIT 1) AS portal_role,
+    m.first_name || ' ' || m.last_name AS reporting_manager_name
+  FROM employees e
+  LEFT JOIN departments d ON d.id = e.department_id
+  LEFT JOIN employees m ON m.id = e.reporting_manager_id
+`;
+
+const toFlag = (value, fallback = 1) => {
+  if (value === undefined) return fallback;
+  return value === true || value === 1 || value === '1' || value === 'true' ? 1 : 0;
+};
+
+function validateEmployee(body) {
+  const data = {
+    first_name: str(body.first_name),
+    last_name: str(body.last_name),
+    email: str(body.email).toLowerCase(),
+    phone: str(body.phone),
+    dob: body.dob ? str(body.dob) : null,
+    gender: str(body.gender),
+    address: str(body.address),
+    department_id: body.department_id ? Number(body.department_id) : null,
+    designation: str(body.designation),
+    joining_date: str(body.joining_date),
+    employment_type: str(body.employment_type) || 'Full-time',
+    status: str(body.status) || 'Active',
+    monthly_salary: body.monthly_salary === '' || body.monthly_salary === undefined ? NaN : Number(body.monthly_salary),
+    reporting_manager_id: body.reporting_manager_id ? Number(body.reporting_manager_id) : null,
+    probation_end_date: body.probation_end_date ? str(body.probation_end_date) : null,
+    confirmation_date: body.confirmation_date ? str(body.confirmation_date) : null,
+    exit_date: body.exit_date ? str(body.exit_date) : null,
+    exit_reason: str(body.exit_reason).slice(0, 500),
+    pf_enabled: toFlag(body.pf_enabled, 1),
+    esi_enabled: toFlag(body.esi_enabled, 0),
+    pt_enabled: toFlag(body.pt_enabled, 1)
+  };
+
+  const errors = [];
+  if (!data.first_name) errors.push('First name is required.');
+  if (!data.last_name) errors.push('Last name is required.');
+  if (!data.email) errors.push('Email is required.');
+  else if (!isValidEmail(data.email)) errors.push('Enter a valid email address.');
+  if (!data.department_id) errors.push('Department is required.');
+  if (!data.designation) errors.push('Designation is required.');
+  if (!data.joining_date) errors.push('Joining date is required.');
+  else if (!isDateStr(data.joining_date)) errors.push('Joining date is not a valid date.');
+  if (data.dob && !isDateStr(data.dob)) errors.push('Date of birth is not a valid date.');
+  if (data.probation_end_date && !isDateStr(data.probation_end_date)) errors.push('Probation end date is not valid.');
+  if (data.confirmation_date && !isDateStr(data.confirmation_date)) errors.push('Confirmation date is not valid.');
+  if (data.exit_date && !isDateStr(data.exit_date)) errors.push('Exit date is not valid.');
+  if (!EMPLOYMENT_TYPES.includes(data.employment_type)) errors.push('Employment type is invalid.');
+  if (!EMPLOYEE_STATUSES.includes(data.status)) errors.push('Employee status is invalid.');
+  if (!Number.isFinite(data.monthly_salary) || data.monthly_salary < 0) {
+    errors.push('Monthly salary must be a number of 0 or more.');
+  }
+
+  return { data, errors };
+}
+
+function extraChecks(data, selfId = null) {
+  const errors = [];
+  if (data.department_id) {
+    const dept = db.prepare('SELECT id FROM departments WHERE id = ?').get(data.department_id);
+    if (!dept) errors.push('Selected department does not exist.');
+  }
+  if (data.reporting_manager_id) {
+    if (selfId && data.reporting_manager_id === selfId) {
+      errors.push('An employee cannot be their own reporting manager.');
+    } else {
+      const manager = db.prepare('SELECT id FROM employees WHERE id = ?').get(data.reporting_manager_id);
+      if (!manager) errors.push('Selected reporting manager does not exist.');
+    }
+  }
+  return errors;
+}
+
+function onboardingSummary(employeeId) {
+  return (
+    db
+      .prepare(
+        `SELECT o.id, o.status, o.target_date, o.completed_at,
+           (SELECT COUNT(*) FROM onboarding_tasks t WHERE t.onboarding_id = o.id) AS total,
+           (SELECT COUNT(*) FROM onboarding_tasks t WHERE t.onboarding_id = o.id AND t.done = 1) AS done
+         FROM onboardings o WHERE o.employee_id = ?`
+      )
+      .get(employeeId) ?? null
+  );
+}
+
+router.get('/', requireRole('admin', 'hr'), (req, res) => {
+  const q = str(req.query.q);
+  const departmentId = req.query.departmentId ? Number(req.query.departmentId) : null;
+  const status = str(req.query.status);
+
+  let sql = `${EMPLOYEE_SELECT} WHERE 1 = 1`;
+  const params = [];
+
+  if (q) {
+    sql +=
+      " AND (e.first_name LIKE ? OR e.last_name LIKE ? OR (e.first_name || ' ' || e.last_name) LIKE ? OR e.email LIKE ? OR e.employee_code LIKE ? OR e.designation LIKE ?)";
+    const like = `%${q}%`;
+    params.push(like, like, like, like, like, like);
+  }
+  if (departmentId) {
+    sql += ' AND e.department_id = ?';
+    params.push(departmentId);
+  }
+  if (status && EMPLOYEE_STATUSES.includes(status)) {
+    sql += ' AND e.status = ?';
+    params.push(status);
+  }
+
+  const sortMap = {
+    name: "(e.first_name || ' ' || e.last_name)",
+    joining: 'e.joining_date',
+    salary: 'e.monthly_salary',
+    department: 'd.name',
+    status: 'e.status',
+    code: 'e.employee_code'
+  };
+  const sortBy = sortMap[str(req.query.sortBy)] || 'e.id';
+  const sortDir = str(req.query.sortDir).toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+  sql += ` ORDER BY ${sortBy} ${sortDir}, e.id ASC`;
+
+  const allItems = db.prepare(sql).all(...params);
+  const total = allItems.length;
+
+  const wantsPaging = req.query.page !== undefined || req.query.pageSize !== undefined;
+  if (!wantsPaging) {
+    return res.json({ items: allItems, total });
+  }
+
+  const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize, 10) || 10));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, parseInt(req.query.page, 10) || 1));
+  const items = allItems.slice((page - 1) * pageSize, page * pageSize);
+  res.json({ items, total, page, pageSize, totalPages });
+});
+
+router.post('/import', requireRole('admin', 'hr'), (req, res) => {
+  const body = req.body ?? {};
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  if (rows.length === 0) return res.status(400).json({ error: 'The CSV file has no data rows.' });
+  if (rows.length > 500) return res.status(400).json({ error: 'Import at most 500 employees per file.' });
+
+  const departments = db.prepare('SELECT id, name, code FROM departments').all();
+  const deptLookup = new Map();
+  for (const dept of departments) {
+    deptLookup.set(dept.code.toLowerCase(), dept.id);
+    deptLookup.set(dept.name.toLowerCase(), dept.id);
+  }
+  const existingEmails = new Set(
+    db.prepare('SELECT lower(email) AS email FROM employees').all().map((r) => r.email)
+  );
+  const errors = [];
+  const valid = [];
+
+  rows.forEach((raw, index) => {
+    const rowNumber = index + 2;
+    if (!raw || typeof raw !== 'object') {
+      errors.push({ row: rowNumber, email: '', message: 'Row is empty or unreadable.' });
+      return;
+    }
+    const deptText = str(raw.department || raw.department_name || raw.department_code);
+    let departmentId = deptText ? deptLookup.get(deptText.toLowerCase()) : null;
+    if (!departmentId && deptText && /^\d+$/.test(deptText)) {
+      departmentId = departments.some((d) => d.id === Number(deptText)) ? Number(deptText) : null;
+    }
+    if (deptText && !departmentId) {
+      errors.push({
+        row: rowNumber,
+        email: str(raw.email),
+        message: `Unknown department "${deptText}". Use a department name or code from the template.`
+      });
+      return;
+    }
+
+    const payload = {
+      ...raw,
+      department_id: departmentId || '',
+      status: str(raw.status) || 'Active',
+      employment_type: str(raw.employment_type) || 'Full-time'
+    };
+    const { data, errors: rowErrors } = validateEmployee(payload);
+    if (rowErrors.length) {
+      errors.push({ row: rowNumber, email: data.email, message: rowErrors[0] });
+      return;
+    }
+    if (existingEmails.has(data.email)) {
+      errors.push({ row: rowNumber, email: data.email, message: 'An employee with this email already exists.' });
+      return;
+    }
+    existingEmails.add(data.email);
+    valid.push(data);
+  });
+
+  let created = 0;
+  const insertEmployee = db.prepare(
+    `INSERT INTO employees
+      (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
+       designation, joining_date, employment_type, status, monthly_salary, pf_enabled, esi_enabled, pt_enabled)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  if (valid.length > 0) {
+    db.exec('BEGIN');
+    try {
+      for (const data of valid) {
+        const code = nextEmployeeCode();
+        const result = insertEmployee.run(
+          code,
+          data.first_name,
+          data.last_name,
+          data.email,
+          data.phone,
+          data.dob,
+          data.gender,
+          data.address,
+          data.department_id,
+          data.designation,
+          data.joining_date,
+          data.employment_type,
+          data.status,
+          data.monthly_salary,
+          data.pf_enabled,
+          data.esi_enabled,
+          data.pt_enabled
+        );
+        createOnboardingForEmployee(Number(result.lastInsertRowid), data.joining_date);
+        created += 1;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  if (created > 0) {
+    logAudit(req, 'imported employees', 'Employee', '', `${created} employee(s) imported from CSV`);
+    notifyUsers(managerUserIds(), {
+      title: `${created} employee${created === 1 ? '' : 's'} imported`,
+      body: 'Onboarding checklists were created for each new employee.',
+      type: 'onboarding',
+      link: '/onboarding'
+    });
+  }
+
+  res.json({ created, skipped: errors.length, errors, total: rows.length });
+});
+
+router.get('/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (req.user.role === 'employee' && req.user.employeeId !== id) {
+    return res.status(403).json({ error: 'You can only view your own profile.' });
+  }
+
+  const employee = db.prepare(`${EMPLOYEE_SELECT} WHERE e.id = ?`).get(id);
+  if (!employee) return res.status(404).json({ error: 'Employee not found.' });
+
+  const login =
+    db
+      .prepare('SELECT id, email, role, active, must_change_password FROM users WHERE employee_id = ?')
+      .get(id) ?? null;
+
+  res.json({ employee, login, onboarding: onboardingSummary(id) });
+});
+
+router.post('/', requireRole('admin', 'hr'), (req, res) => {
+  const body = req.body ?? {};
+  const { data, errors } = validateEmployee(body);
+  errors.push(...extraChecks(data));
+  if (errors.length) return res.status(400).json({ error: errors[0], errors });
+
+  const dupEmp = db.prepare('SELECT id FROM employees WHERE lower(email) = lower(?)').get(data.email);
+  if (dupEmp) return res.status(409).json({ error: 'An employee with this email already exists.' });
+
+  const createLogin = Boolean(body.create_login);
+  let loginRole = 'employee';
+  let loginPassword = '';
+  if (createLogin) {
+    loginRole = ROLES.includes(body.login_role) ? body.login_role : 'employee';
+    if (loginRole === 'admin' && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can grant admin access.' });
+    }
+    loginPassword = typeof body.login_password === 'string' ? body.login_password : '';
+    if (loginPassword.length < 6) {
+      return res.status(400).json({ error: 'Portal password must be at least 6 characters.' });
+    }
+    const dupUser = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(data.email);
+    if (dupUser) {
+      return res.status(409).json({ error: 'A portal account already uses this email address.' });
+    }
+  }
+
+  const code = nextEmployeeCode();
+
+  db.exec('BEGIN');
+  try {
+    const result = db
+      .prepare(
+        `INSERT INTO employees
+          (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
+           designation, joining_date, employment_type, status, monthly_salary, reporting_manager_id,
+           probation_end_date, confirmation_date, exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        code,
+        data.first_name,
+        data.last_name,
+        data.email,
+        data.phone,
+        data.dob,
+        data.gender,
+        data.address,
+        data.department_id,
+        data.designation,
+        data.joining_date,
+        data.employment_type,
+        data.status,
+        data.monthly_salary,
+        data.reporting_manager_id,
+        data.probation_end_date,
+        data.confirmation_date,
+        data.exit_date,
+        data.exit_reason,
+        data.pf_enabled,
+        data.esi_enabled,
+        data.pt_enabled
+      );
+    const id = Number(result.lastInsertRowid);
+
+    if (createLogin) {
+      db.prepare(
+        'INSERT INTO users (name, email, password_hash, role, employee_id, active, must_change_password) VALUES (?, ?, ?, ?, ?, 1, 1)'
+      ).run(
+        `${data.first_name} ${data.last_name}`,
+        data.email,
+        hashPassword(loginPassword),
+        loginRole,
+        id
+      );
+    }
+
+    createOnboardingForEmployee(id, data.joining_date);
+    db.exec('COMMIT');
+
+    const employee = db.prepare(`${EMPLOYEE_SELECT} WHERE e.id = ?`).get(id);
+    const login = db.prepare('SELECT id, email, role, active FROM users WHERE employee_id = ?').get(id) ?? null;
+    logAudit(req, 'created employee', 'Employee', id, `${code} — ${data.first_name} ${data.last_name}, ${data.designation}`);
+    notifyUsers(managerUserIds(), {
+      title: 'New employee onboarded',
+      body: `${data.first_name} ${data.last_name} (${code}) joined as ${data.designation}. An onboarding checklist was created.`,
+      type: 'onboarding',
+      link: '/onboarding'
+    });
+    res.status(201).json({ employee, login, onboarding: onboardingSummary(id) });
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+});
+
+router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Employee not found.' });
+
+  const { data, errors } = validateEmployee(req.body ?? {});
+  errors.push(...extraChecks(data, id));
+  if (errors.length) return res.status(400).json({ error: errors[0], errors });
+
+  const dupEmp = db
+    .prepare('SELECT id FROM employees WHERE lower(email) = lower(?) AND id != ?')
+    .get(data.email, id);
+  if (dupEmp) return res.status(409).json({ error: 'Another employee already uses this email address.' });
+
+  const linked = db.prepare('SELECT id, email FROM users WHERE employee_id = ?').get(id);
+  if (linked && linked.email.toLowerCase() !== data.email) {
+    const clash = db
+      .prepare('SELECT id FROM users WHERE lower(email) = lower(?) AND id != ?')
+      .get(data.email, linked.id);
+    if (clash) {
+      return res.status(409).json({ error: 'Another portal account already uses this email address.' });
+    }
+  }
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `UPDATE employees SET
+        first_name = ?, last_name = ?, email = ?, phone = ?, dob = ?, gender = ?, address = ?,
+        department_id = ?, designation = ?, joining_date = ?, employment_type = ?, status = ?,
+        monthly_salary = ?, reporting_manager_id = ?, probation_end_date = ?, confirmation_date = ?,
+        exit_date = ?, exit_reason = ?, pf_enabled = ?, esi_enabled = ?, pt_enabled = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(
+      data.first_name,
+      data.last_name,
+      data.email,
+      data.phone,
+      data.dob,
+      data.gender,
+      data.address,
+      data.department_id,
+      data.designation,
+      data.joining_date,
+      data.employment_type,
+      data.status,
+      data.monthly_salary,
+      data.reporting_manager_id,
+      data.probation_end_date,
+      data.confirmation_date,
+      data.exit_date,
+      data.exit_reason,
+      data.pf_enabled,
+      data.esi_enabled,
+      data.pt_enabled,
+      nowStamp(),
+      id
+    );
+
+    if (linked && linked.email.toLowerCase() !== data.email) {
+      db.prepare('UPDATE users SET email = ? WHERE id = ?').run(data.email, linked.id);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const changes = [];
+  if (existing.status !== data.status) changes.push(`status ${existing.status} → ${data.status}`);
+  if (Number(existing.monthly_salary) !== Number(data.monthly_salary)) changes.push('salary updated');
+  if (existing.department_id !== data.department_id) changes.push('department changed');
+  logAudit(
+    req,
+    'updated employee',
+    'Employee',
+    id,
+    `${data.first_name} ${data.last_name} (${existing.employee_code})${changes.length ? ` — ${changes.join(', ')}` : ''}`
+  );
+
+  const employee = db.prepare(`${EMPLOYEE_SELECT} WHERE e.id = ?`).get(id);
+  const login = db.prepare('SELECT id, email, role, active FROM users WHERE employee_id = ?').get(id) ?? null;
+  res.json({ employee, login, onboarding: onboardingSummary(id) });
+});
+
+router.patch('/:id/photo', (req, res) => {
+  const id = Number(req.params.id);
+  if (req.user.role === 'employee' && req.user.employeeId !== id) {
+    return res.status(403).json({ error: 'You can only change your own photo.' });
+  }
+  const existing = db.prepare('SELECT id, first_name, last_name FROM employees WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Employee not found.' });
+
+  const photo = req.body?.photo;
+  if (photo !== null && photo !== undefined) {
+    if (typeof photo !== 'string' || !/^data:image\/(png|jpeg|jpg|webp);base64,/.test(photo)) {
+      return res.status(400).json({ error: 'Upload a PNG, JPG or WebP image for the profile photo.' });
+    }
+    if (photo.length > 1_500_000) {
+      return res.status(400).json({ error: 'Profile photo must be smaller than about 1 MB.' });
+    }
+  }
+
+  db.prepare('UPDATE employees SET photo = ?, updated_at = ? WHERE id = ?').run(
+    photo ?? null,
+    nowStamp(),
+    id
+  );
+  logAudit(req, photo ? 'updated photo' : 'removed photo', 'Employee', id, `${existing.first_name} ${existing.last_name}`);
+  res.json({ photo: photo ?? null });
+});
+
+router.delete('/:id', requireRole('admin'), (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, first_name, last_name, employee_code FROM employees WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Employee not found.' });
+
+  // The record's linked portal account must not be the caller's own login; deleting the employee
+  // would cascade-delete the signed-in admin's user row and bypass the user self-delete guard.
+  const linkedAccount = db.prepare('SELECT id FROM users WHERE employee_id = ?').get(id);
+  if (linkedAccount && linkedAccount.id === req.user.id) {
+    return res.status(400).json({ error: 'You cannot delete your own account through the employee record.' });
+  }
+
+  // Protect payroll history: deleting the employee cascades payroll rows, so refuse when any
+  // payslip is Processed/Paid or belongs to a locked month. Such employees should be marked
+  // Resigned instead.
+  const protectedPayslips = db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM payroll p
+       WHERE p.employee_id = ?
+         AND (
+           p.status IN ('Processed', 'Paid')
+           OR EXISTS (SELECT 1 FROM payroll_locks pl WHERE pl.month = p.month AND pl.locked = 1)
+         )`
+    )
+    .get(id).count;
+  if (protectedPayslips > 0) {
+    return res.status(409).json({
+      error:
+        'This employee has processed or paid payslips, or payslips in a locked month, so the record cannot be deleted. ' +
+        'Mark the employee as Resigned instead to keep payroll history.'
+    });
+  }
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM users WHERE employee_id = ?').run(id);
+    db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  logAudit(req, 'deleted employee', 'Employee', id, `${existing.first_name} ${existing.last_name} (${existing.employee_code}) removed with all records`);
+  res.json({ message: 'Employee deleted.' });
+});
+
+export default router;

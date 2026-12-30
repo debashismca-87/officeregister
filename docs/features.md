@@ -1,0 +1,260 @@
+# Features & User Guide
+
+This guide walks through every feature by role. For exact rules and formulas behind behaviour, see [Business rules](./business-rules.md).
+
+## Signing in and account basics
+
+- Open the app (`http://localhost:5173` in dev, `http://localhost:4000` in production).
+- In development builds the login screen lists **demo accounts** with a **Use** button that fills the email and password for you (the panel and credentials are excluded from production bundles). Otherwise enter your work email and password. A production database starts with no accounts until an administrator is created with `npm run create-admin`.
+- After sign-in you land on **Dashboard**. If you came from a deep link, you are returned to that page (unless a password change is required).
+- **First sign-in with a temporary password:** accounts created by HR/Admin (or whose password an admin reset) have `must_change_password`. Those users are redirected to **Profile**, where a warning explains the situation. They must set a new password; until then every other route redirects back to Profile. After updating, all pages unlock.
+- **Sign out** is at the bottom of the sidebar.
+- **Sidebar navigation** depends on role:
+  - Admin/HR: Dashboard, Employees, Onboarding, Departments, Attendance, Leave, Holidays, Payroll, Reports, (Portal users — admin only), Profile.
+  - Employee: Dashboard, My attendance, Leave, Payslips, Profile.
+- **On narrow screens** the sidebar becomes a slide-in drawer opened from the ☰ button in the top bar. The bell and a profile shortcut sit in the top bar.
+- **Notifications bell** (sidebar header and mobile bar): shows an unread count badge. Clicking opens the Notifications panel listing latest 40 notifications, unread first, with type badges and relative times. Clicking a notification marks it read and opens its linked page; **Mark all as read** clears the badge. The bell refreshes every 60 seconds and when the window regains focus.
+- **Command palette:** press `Ctrl + K` (or `Cmd + K`) anywhere. Type to search pages, quick actions (Add employee, Onboarding checklist — managers only) and employees (managers only). Use ↑/↓ and Enter, or click. Esc closes.
+- **Session:** tokens last 12 hours. If the session expires or the account is deactivated, the next API call signs you out and returns you to login.
+
+## Profile (all roles)
+
+- **Account** panel: avatar photo (or initials with department color), name, email, role badge, account status, linked employee code and department.
+- **Photo:** if your account is linked to an employee record, you can **Add photo / Change / Remove** (PNG, JPG or WebP up to 1 MB). HR/Admin can also change photos from the employee detail page.
+- **Change password:** current password, new password (min 6 characters), confirmation. On success the temporary-password flag is cleared and the sidebar updates.
+- **Employee record** panel shows your code, designation, department, employment status, work email and phone. Contact HR to correct employee details; only admins can change role/email.
+
+## Admin / HR workspace
+
+### Dashboard
+
+Company-wide overview for the current date:
+
+- **Overview strip:** Active employees (+ department count); Working today (Present + WFH + Half Day, with breakdown — or "Attendance not marked yet"); Pending leave requests with a **Review requests** link; Payroll status for the current month (net payable or "Not generated" + Generate payroll link).
+- **Headcount by department** — horizontal bars per department (active employees) using department colors.
+- **Attendance, last 7 working days** — stacked bars per working day (Present / WFH / Half day / Leave / Absent) with counts and legend; "Open register" link.
+- **Headcount, last 12 months** — month-end active headcount (bars). Header shows the current **attendance rate** for the month (Present + WFH + ½ Half Day over Present + WFH + Half Day + Absent; leave and marked days excluded).
+- **Payroll cost, last 12 months** — net payroll total per month (empty months show no bar).
+- **Pending leave requests** — latest five pending requests; **Review** opens the Leave page filtered to Pending.
+- **Today's exceptions** — summary counts (not marked / absent / late) and a list up to 12 entries: Not marked → Absent → On leave → Late (check-in after 09:45), with badge per entry and a link to the register.
+- **Recent joiners** — five most recent employees by joining date.
+
+### Employees
+
+**List page** (`/employees`)
+
+- **Search** by name, code, email or designation; **All departments** filter; **All statuses** filter (Active / On Leave / Resigned). Filters, sort and page are synced to the URL, so a filtered view can be bookmarked or shared. **Clear filters** appears when any filter is active.
+- **Sortable columns:** click a column header (Employee, Department, Joined, Status, Monthly salary) to sort ascending; click again to toggle descending. The active header carries an arrow and `aria-sort`.
+- **Pagination:** 10 rows per page; footer shows "Showing 1–10 of 20 · page size 10", Previous / Next and "Page X of Y".
+- **Row actions:** view (eye), edit (pencil) and — for **admin only** — delete (trash, red hover).
+- **Loading** shows skeleton rows; empty search results show an empty state with Clear filters; error states offer Retry.
+
+**Import CSV** (secondary header button)
+
+1. Download the **template** (columns: `first_name, last_name, email, phone, department, designation, joining_date, employment_type, status, monthly_salary, gender, dob, address`).
+2. Choose a CSV file — the modal reports how many rows are ready.
+3. Import validates every row server-side and returns `created`, `skipped`, and an error list with CSV row numbers (header is row 1) and reasons (unknown department, duplicate email, missing field, bad date, etc.). Valid rows are created with generated employee codes, automatic onboarding checklists, and manager notifications. Invalid rows are skipped — nothing partial is saved for them.
+
+**Add / Edit employee** (`/employees/new`, `/employees/:id/edit`)
+
+Sections:
+
+- **Personal details:** first name, last name, email, phone, date of birth, gender, address.
+- **Employment:** department, designation, joining date, employment type (Full-time / Part-time / Contract / Intern), status (Active / On Leave / Resigned), **reporting manager** (any non-resigned employee except themselves), probation end date, confirmation date.
+- **Exit details** (appears when status = Resigned): exit date, exit reason. They are cleared automatically if status is changed back to non-resigned.
+- **Compensation & statutory:** monthly salary (basic, ₹) and three checkboxes — Provident Fund (12%, capped ₹1,800), ESI (0.75% when gross ≤ ₹21,000), Professional tax (₹200 when gross ≥ ₹15,000).
+- **Portal access:**
+  - Creating: optional checkbox **Create a portal login for this employee** → choose role (Employee / HR; Admin only visible to admins) and a temporary password (min 6 chars, shown as text so it can be shared). The new account must change its password at first sign-in.
+  - Editing: shows the linked login's email, role, active status and a **Temporary password** badge if applicable, with a note that passwords/roles are managed under Portal users. Changing the employee's email updates the linked login's email too (conflict-checked).
+- Required fields are enforced by the browser and re-validated by the API; server errors appear in an alert at the top of the form. On success you land on the employee detail page with a toast.
+
+**Employee detail** (`/employees/:id`)
+
+- **Profile header:** photo with **Add photo / Change / Remove** (PNG/JPG/WebP ≤ 1 MB), name, designation · department, badges (status, employee code, portal role/access badge, Temporary password if set), **Edit** and (admin) **Delete**.
+- **Personal & contact** and **Employment** panels: all personal fields, department, designation, joining date, employment type, reporting manager, probation end, confirmation date, portal login with active badge, and exit date/reason when resigned.
+- **Compensation:** monthly salary + PF/ESI/Professional tax enabled/disabled badges.
+- **Leave balance:** current-year balances with bars.
+- **Attendance:** current-month summary counts; link to open the register.
+- **Onboarding:** status badge, task progress bar, target date / completion date, link to the onboarding workspace.
+- **Documents:** list of files (title, category, filename, size, uploader, date) with **download** and delete (trash). **Upload document** opens a modal with category (Offer Letter, Appointment Letter, ID Proof, Address Proof, Educational Certificate, Experience Letter, Medical, Other), title (defaults to filename) and a file picker — PDF, PNG, JPG, WebP, DOC/DOCX, TXT or CSV up to 5 MB. Clear inline errors for wrong type/size.
+- **Recent leave requests:** last 6 requests with type (incl. half-day note), dates, days, reason, status, reviewer/note.
+- **Delete employee (admin):** the confirmation dialog explains that attendance, leave requests, documents, onboarding, draft payslips and the portal login are removed permanently, and that employees with processed/paid payslips or payslips in a locked month cannot be deleted and should be marked **Resigned** instead. The API enforces this with 409 for protected payroll history and 400 when the employee is linked to the admin's own login. HR does not see the delete control (API also rejects HR).
+
+### Onboarding workspace
+
+`/onboarding` lists every non-resigned employee with an onboarding record (new employees get one automatically).
+
+- **Tabs:** All, In progress, Not started, Completed with counts.
+- **Table:** employee (photo/initials, code, designation, department), joining date, progress bar with `done/total`, target date, status badge, **Open checklist**.
+- **Checklist modal:** employee header with status badge, progress bar, completion timestamp (if completed), then the task list in template order. Each row has a checkbox, title, assignee badge (HR / Finance / IT / Admin / Manager / Employee), due date and "Done …" timestamp when complete. Managers can tick/untick any task. Below the list, **Target completion date** and **Notes** are editable with **Save onboarding details**.
+- Ticking the final task flips the status to **Completed** and sends a notification to managers; reopening a task moves it back to **In progress**. Every toggle is audited.
+- The employee's own dashboard shows the same checklist for their record; they can only tick tasks whose assignee is `Employee`.
+
+### Holidays
+
+`/holidays` manages the company holiday calendar that drives working-day calculations.
+
+- Year selector (previous/current/next year) filters the table; count appears at the right.
+- **Table:** Date, Day (weekday), Holiday name, Type badge (Public Holiday — blue, Company Holiday — green, Optional Holiday — amber), edit/delete actions.
+- **Add holiday / Edit holiday modal:** date, type, name; duplicate dates are rejected; edits are audited.
+- **Import CSV** modal: columns `date,name,type` (type optional, defaults to Public Holiday; unknown types fall back to Public Holiday). **Download template** gives sample rows. Import reports created/skipped counts and row-level errors (invalid date, missing name, duplicate date).
+- **Delete holiday** asks for confirmation and notes that leave counts will treat the date as a working day again.
+- Effects of holidays across the app: excluded from all leave day counts (apply preview runs client-side with the holiday set, server is authoritative), half-day validation, approved-leave attendance marking, the team leave calendar (holiday label + stripe), and the dashboard's leave queue descriptions.
+
+### Departments
+
+`/departments`
+
+- Table: department (color dot + name), code, description, employee count, edit and delete actions.
+- **Add department** modal: name, code (auto-uppercased, e.g. `ENG`), description. Name/code must be unique.
+- **Delete** (admin only) is disabled when the department still has employees (hover explains why); the API also returns 409 with the count. HR can add/edit but not delete.
+- Department codes known to the CSS palette: ENG, HR, FIN, SAL, OPS, CS; other codes use the neutral avatar/bar color.
+
+### Attendance register
+
+`/attendance` for admin/HR (employees see **My attendance** instead).
+
+- **Month picker** in the header (prev/next + month input). Legend: Present (P), WFH (W), Half Day (H), Leave (L), Absent (A), Not marked (·).
+- **Register matrix:** employees (non-resigned) as rows, day columns 1…days-in-month. Weekend columns and dates shaded; today's column underlined; future dates disabled. Employee column and header row stay pinned while scrolling. Subtitle reminds thresholds: **late after 09:45, overtime after 18:30**.
+- **Cell colours:** green Present, blue WFH, amber Half Day, plum Leave, red Absent, neutral dot for not marked. Cells with late check-in show an amber underline. Hover tooltips show date, status, in/out times, and late/overtime notes. Screen-reader labels describe the same.
+- **Click a cell** (past/today) to open the attendance modal: status, check-in time, check-out time, notes; **Save attendance** upserts the record; **Clear entry** deletes it (with login/audit). Buttons disable while saving; errors are shown inline.
+- **My attendance (employee)** — see the Employee section below.
+
+### Leave review
+
+`/leave` for admin/HR.
+
+**View switch** in the header: **Requests** | **Team calendar**, plus **Apply for employee**.
+
+- **Requests view:** status tabs (All, Pending, Approved, Rejected, Cancelled) with counts; the tab is synced to `?status=` (Dashboard and notification links open Pending directly). Table: employee (avatar, code, department), type (with "Half day" note), dates, days, reason, status badge, reviewer + note/date, and **Review** for pending rows.
+- **Review modal:** employee summary, leave type (incl. half-day), dates, working days, requested date, reason; optional **Review note** (shared with the employee); **Reject** and **Approve** buttons. Approving marks each working day (weekends and holidays skipped) as `Leave` on attendance — or `Half Day` for a half-day request — and sends the employee a notification. Rejecting notifies the employee without touching attendance. Both clear the request from Pending and are audited.
+- **Apply for employee** opens the shared apply modal with an extra **Employee** selector (non-resigned employees). The request is created as Pending on their behalf; HR can then approve or reject it. Users may cancel a pending request via the API cancel endpoint; the UI cancel button appears on the employee's own Leave page.
+- **Team calendar view:** month picker + Mon–Sun grid. Each day shows up to four leave chips:
+  - green = Approved, amber = Pending, with `½` on half-day chips; `+N more` when there are more than four;
+  - holiday name + info-coloured top stripe for dates on the holiday calendar;
+  - today outlined in accent; out-of-month days muted.
+  - Legend explains Approved / Pending / Company holiday. Hover a chip to see employee, leave type, half-day and status.
+
+### Payroll register
+
+`/payroll` for admin/HR (employees see **My Payslips** instead).
+
+- **Header actions:** Month picker; **Export CSV**; **Lock payroll** (when the month has payslips and is unlocked) or **Unlock payroll** (admin only, when locked); **Mark paid (N)** (when processed payslips exist and month is unlocked); **Generate payroll** (disabled while locked).
+- **Totals strip:** Payslips · month (counts of draft/processed/paid + "locked" when locked, or "Not generated"); Gross earnings (Basic + allowances + bonus + arrears) with breakdown; Deductions (PF / PT / TDS visible in the sub-line); Net payable.
+- **Locked banner:** an info alert explains who locked the month and that edits/new payslips/deletions are blocked until an admin unlocks it.
+- **Empty state** (month not generated): explains defaults with a Generate button. **Generate payroll** opens a confirmation modal stating what will be created and the statutory defaults, and whether employees are missing payslips. Generation is idempotent and only fills missing active employees.
+- **Table:** employee (avatar, code), department, basic, allowances, bonus, deductions (total), net pay, status badge, actions — edit (pencil; view for paid) and delete draft (trash; hidden when locked or non-draft).
+- **Edit/View payslip modal** (large):
+  - Basic salary (read-only), Allowances, Bonus, Arrears (carried-forward), Provident fund, ESI, Professional tax, TDS, Other deductions, Status, Notes — with a live **Net pay** preview showing gross − deductions.
+  - Status options: Draft → Draft/Processed/Paid; Processed → Processed/Paid; Paid → locked (single option). Paid rows open read-only with a **Print payslip** button.
+  - If the month is locked, inputs and Save are disabled with an explanatory alert. Server validates non-negative amounts and net ≥ 0; `processed_at`/`payment_date` are set automatically by status; employees are notified when their payslip becomes Processed or Paid.
+- **Mark paid:** confirmation explains that all Processed payslips become Paid with today's payment date; Draft rows are untouched. The API returns how many were updated (and a message if only drafts exist).
+- **Lock / Unlock:** confirmation dialogs; lock is available to admin/HR, unlock only admin. Both audited.
+- **Export CSV:** row per employee with all breakdown columns, totals and payment date.
+
+### Reports
+
+`/reports` — five tabs, each with a CSV export (and toolbars with month/year pickers where relevant; Active filter appears in Activity).
+
+- **Headcount:** totals strip (Total employees, Active, On leave, Resigned); By department table (employees, active); By status table; By employment type table. Export = department breakdown.
+- **Attendance (month):** month picker; per non-resigned employee: Present, WFH, Half day, Leave, Absent, **Late days**, **Overtime** (formatted), **Attendance %** (Present + WFH + ½ Half Day over Present + WFH + Half Day + Absent; `—` when no countable days), Marked days. Export includes all columns.
+- **Leave (year):** year selector; approved leave days per type (Casual, Sick, Earned, Comp Off, Unpaid), pending request counts, totals footer. Caption lists annual entitlements. Export per employee + totals.
+- **Payroll (month):** month picker; **Cost by department** table (employees, net pay) and the payroll register table with totals footer and statuses. Export includes full breakdown.
+- **Activity (audit log):** latest 250 actions newest first; entity filter (All, Employee, Onboarding, Leave, Attendance, Payroll, Document, Holiday, Department, User); columns Time, User, Action badge, Entity (+id), Details; Export CSV. Caption notes the total when more rows exist than are shown.
+
+### Portal users (Admin only)
+
+`/users`
+
+- Table: user name (with "you" tag for yourself) + email, role badge, linked employee (name + code or —), status badge (+ **Temp password** badge when active and `must_change_password`), edit action.
+- **Add user modal:** name, email, password (min 6; must be changed at first sign-in), role (Employee / HR / Admin), linked employee (optional — only employees without an existing portal account are offered). Guards: unique email, one account per employee.
+- **Edit user modal:** name, email, role, new password (optional — setting one requires the user to change it at next sign-in), linked employee, **Account active** checkbox. Editing yourself: role select and active checkbox are disabled (server enforces too).
+- The API also supports `DELETE /api/users/:id` (not exposed in the UI; deactivation is the UI path). Deleting a user keeps the employee record; its `employee_id` reference becomes NULL on other tables as defined.
+
+## Employee self-service
+
+### Dashboard
+
+- **Today panel:** date; status badge (or "Not marked"), **Late arrival** badge if checked in after 09:45; check-in/check-out times; when checked in and not yet checked out, a live **"Working today · Xh Ym"** counter updates every 30 seconds; **Check in** / **Check out** button; "Attendance is complete for today." when both exist. If an approved leave covers today, the panel says so and check-in is blocked.
+- **Leave balance:** current-year balances for Casual, Sick, Earned (used/pending bars + "N of M remaining"), Comp Off and Unpaid (uncapped notes), with pending count in the header; **Apply for leave** link.
+- **Your onboarding checklist** (shown until Completed): progress bar + %, target date, 2-column task list — Employee-assigned tasks are tickable, others are disabled with their assignee badge and due date. On completion a toast confirms and the panel disappears. Marking an Employee task done immediately updates progress.
+- **Attendance this month:** counts for Present, WFH, Half Day, Leave, Absent; link to My attendance.
+- **Latest payslip:** month, net pay, status badge; link to Payslips (or an empty state before the first payroll).
+- **Recent leave requests:** three latest with type (half-day noted), dates, days, status badge; link to Leave.
+
+### My attendance
+
+`/attendance` as an employee.
+
+- Header month picker + **Today** panel (same card as dashboard with live timer and late badge).
+- **This month at a glance:** counts for Present, WFH, Half Day, Leave, Absent, **Late days**, **Overtime** (sum of OT minutes formatted; hint explains thresholds 09:45 / 18:30).
+- **Daily records:** newest first table — Date (+ weekday), Status badge, Check in, Check out, **Flags** (Late badge, `OT Xh Ym`), Notes. Empty state when no records for the chosen month.
+
+### Leave
+
+`/leave` as an employee.
+
+- **Leave balance panel** (same bars; includes Comp Off and Unpaid as uncapped).
+- **My leave requests** table: type (+ Half day), dates, days, reason, status badge, reviewer/note, and **Cancel request** for Pending rows.
+- **Apply for leave** (header button, empty-state button, or `?apply=1` from the dashboard):
+  - Leave type select showing availability per type from balances (e.g. "Casual (12 available)", "Comp Off (no cap)"), start date, end date (disabled when half day is checked), **Half day (0.5 day)** checkbox (auto-sets end date = start date), live day note ("N working days will be counted. Weekends and holidays are excluded." or half-day guidance), and reason (≤ 500 chars).
+  - Submitting surfaces server errors inline (no working days, overlap, insufficient balance, half-day rules) and on success closes and refreshes the list.
+
+### Payslips
+
+`/payroll` as an employee.
+
+- Table: month, basic salary, allowances, bonus, deductions, net pay, status badge, **View payslip**.
+- **Payslip modal:** company header + status badge; employee details; **Earnings** (Basic salary, Allowances, Bonus, Arrears when > 0, Gross earnings) and **Deductions** (PF, ESI, Professional tax, TDS, Other deductions, Total deductions) and the highlighted **Net pay** row; paid/processed dates and notes when present. Footer: **Print payslip** (opens the browser print dialog; print CSS prints only the payslip) and Close.
+
+## Cross-cutting behaviour
+
+### Notifications
+
+The bell shows unread count; the panel lists latest notifications with title, type badge, body and relative time. Read state is tracked per notification. Events that create notifications:
+
+| Event | Recipients | Title / link |
+|---|---|---|
+| Leave request submitted | All active admins + HR | "New leave request" → `/leave?status=Pending` |
+| Leave reviewed | Linked user of the employee (if any) | "Leave approved" / "Leave rejected" → `/leave` |
+| Payslip becomes Processed or Paid | Employee's linked user | "Payslip processed" / "Payslip paid" → `/payroll` |
+| Bulk mark paid | Each affected employee's linked user | "Payslip paid" → `/payroll` |
+| Employee created | Managers | "New employee onboarded" → `/onboarding` |
+| Employees imported | Managers | "N employees imported" → `/onboarding` |
+| Onboarding completed | Managers | "Onboarding completed" → `/onboarding` |
+
+### Audit trail (Reports → Activity)
+
+Key actions are recorded with actor, action, entity type/id and a human-readable detail string. Highlights: employee create/update/delete/photo, department changes, holiday create/update/delete + holiday import, attendance mark/clear/check-in/check-out, leave apply/review/cancel, payroll generate/updated payslip/delete draft/lock/unlock/mark paid, portal user create/update/delete, password change, document upload/delete, onboarding task completion/reopen and onboarding target/notes update, employee import. The full catalogue lives in [Business rules](./business-rules.md#audit-log-catalogue).
+
+### Print
+
+- **Print payslip** is available in two places: the employee's Payslip modal and paid rows of the manager's payroll modal. Print CSS hides the application behind the open dialog, removes the dialog chrome (header/footer), and prints the payslip content at full width. Use the browser's "Save as PDF" or a printer.
+
+### CSV formats
+
+- **Employees import** header row (case-insensitive; extra columns ignored):
+  `first_name, last_name, email, phone, department, designation, joining_date, employment_type, status, monthly_salary, gender, dob, address`
+  - `department` matches a department name or code (case-insensitive). `joining_date`/`dob` must be `YYYY-MM-DD`. `employment_type` defaults to Full-time; `status` defaults to Active. `department` is required. `monthly_salary` must be ≥ 0.
+- **Holidays import** header row: `date, name, type` — `date` `YYYY-MM-DD`; `type` one of Public Holiday / Company Holiday / Optional Holiday (defaults to Public Holiday).
+- Both templates can be downloaded from their import modals.
+- CSV parsing on the client handles quoted fields, escaped quotes (`""`), CRLF/LF and a UTF-8 BOM; exports are written with a BOM for Excel compatibility.
+
+### Limits and constants
+
+| Limit / constant | Value |
+|---|---|
+| Request JSON body limit | 10 MB |
+| Document upload | 5 MB; PDF, PNG, JPG/JPEG, WebP, DOC, DOCX, TXT, CSV |
+| Profile photo | 1 MB; PNG, JPG/JPEG, WebP (data URL) |
+| Password minimum | 6 characters |
+| Login rate limit | 10 failed attempts per email + IP per 15 minutes |
+| Leave entitlement / year | Casual 12, Sick 10, Earned 15; Comp Off & Unpaid uncapped |
+| Leave request dates | within 2 years of the current year; span ≤ 366 calendar days |
+| Late arrival threshold | check-in after **09:45** |
+| Overtime threshold | check-out after **18:30** |
+| PF default | 12% of basic, capped ₹1,800 (wage cap ₹15,000) |
+| ESI default | 0.75% of gross when enabled and gross ≤ ₹21,000 |
+| Professional tax default | ₹200 when enabled and gross ≥ ₹15,000 |
+| Employees per CSV import | 500 rows (holidays: 500 rows) |
+| Token lifetime | 12 hours |

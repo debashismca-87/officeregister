@@ -1,0 +1,317 @@
+import { Router } from 'express';
+import { db } from '../db.mjs';
+import { authRequired, requireRole } from '../auth.mjs';
+import { getLeaveBalances } from '../leave-utils.mjs';
+import {
+  countWorkdaysWithHolidays,
+  isWorkingDay,
+  workingDaysInRange
+} from '../calendar.mjs';
+import {
+  LEAVE_ENTITLEMENTS,
+  LEAVE_TYPES,
+  LEAVE_YEAR_WINDOW,
+  MAX_LEAVE_RANGE_DAYS,
+  calendarDaysInclusive,
+  isDateStr,
+  nowStamp,
+  str,
+  todayStr
+} from '../util.mjs';
+import { logAudit } from '../audit.mjs';
+import { managerUserIds, notifyUsers, userForEmployee } from '../notify.mjs';
+
+const router = Router();
+router.use(authRequired);
+
+const LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected', 'Cancelled'];
+
+router.get('/', (req, res) => {
+  let scopeEmployeeId = null;
+  if (req.user.role === 'employee') {
+    if (!req.user.employeeId) return res.json({ items: [] });
+    scopeEmployeeId = req.user.employeeId;
+  } else if (req.query.employeeId) {
+    scopeEmployeeId = Number(req.query.employeeId);
+  }
+  const status = str(req.query.status);
+
+  let sql = `
+    SELECT l.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo,
+           d.name AS department_name, d.code AS department_code, u.name AS reviewed_by_name
+    FROM leave_requests l
+    JOIN employees e ON e.id = l.employee_id
+    LEFT JOIN departments d ON d.id = e.department_id
+    LEFT JOIN users u ON u.id = l.reviewed_by
+    WHERE 1 = 1`;
+  const params = [];
+  if (scopeEmployeeId) {
+    sql += ' AND l.employee_id = ?';
+    params.push(scopeEmployeeId);
+  }
+  if (status && LEAVE_STATUSES.includes(status)) {
+    sql += ' AND l.status = ?';
+    params.push(status);
+  }
+  sql += ' ORDER BY l.created_at DESC, l.id DESC';
+
+  res.json({ items: db.prepare(sql).all(...params) });
+});
+
+router.get('/balance', (req, res) => {
+  const year = /^\d{4}$/.test(String(req.query.year)) ? String(req.query.year) : todayStr().slice(0, 4);
+  let employeeId;
+  if (req.user.role === 'employee') {
+    employeeId = req.user.employeeId;
+  } else {
+    employeeId = req.query.employeeId ? Number(req.query.employeeId) : null;
+  }
+  if (!employeeId) {
+    return res.status(400).json({ error: 'Select an employee to view leave balances.' });
+  }
+  res.json({ year, employeeId, balances: getLeaveBalances(employeeId, year) });
+});
+
+router.post('/', (req, res) => {
+  const body = req.body ?? {};
+  const actingManager = req.user.role !== 'employee';
+  let employeeId = req.user.employeeId;
+
+  if (actingManager && body.employee_id) {
+    employeeId = Number(body.employee_id);
+  }
+  if (actingManager && !employeeId) {
+    return res.status(400).json({ error: 'Select the employee this leave request is for.' });
+  }
+  if (!employeeId) {
+    return res
+      .status(400)
+      .json({ error: 'Your portal account is not linked to an employee profile, so leave cannot be applied for.' });
+  }
+
+  const employee = db
+    .prepare('SELECT id, first_name, last_name, status FROM employees WHERE id = ?')
+    .get(employeeId);
+  if (!employee) return res.status(404).json({ error: 'Employee not found.' });
+  if (employee.status === 'Resigned') {
+    return res.status(400).json({ error: 'Leave cannot be applied for a resigned employee.' });
+  }
+
+  const leaveType = str(body.leave_type);
+  const startDate = str(body.start_date);
+  const endDate = str(body.end_date);
+  const reason = str(body.reason);
+  const halfDay = body.half_day ? 1 : 0;
+
+  if (!LEAVE_TYPES.includes(leaveType)) return res.status(400).json({ error: 'Choose a valid leave type.' });
+  if (!isDateStr(startDate) || !isDateStr(endDate)) {
+    return res.status(400).json({ error: 'Enter valid start and end dates.' });
+  }
+  if (startDate > endDate) return res.status(400).json({ error: 'End date cannot be before start date.' });
+  if (!reason) return res.status(400).json({ error: 'Add a short reason for the leave.' });
+  if (reason.length > 500) return res.status(400).json({ error: 'Reason must be under 500 characters.' });
+
+  // Input limits are enforced BEFORE any day counting: counting iterates day by day, so a
+  // far-future range (e.g. 2030-01-01 to 9999-12-31) would otherwise freeze the event loop.
+  const currentYearNumber = Number(todayStr().slice(0, 4));
+  const startYearNumber = Number(startDate.slice(0, 4));
+  const endYearNumber = Number(endDate.slice(0, 4));
+  if (
+    Math.abs(startYearNumber - currentYearNumber) > LEAVE_YEAR_WINDOW ||
+    Math.abs(endYearNumber - currentYearNumber) > LEAVE_YEAR_WINDOW
+  ) {
+    return res.status(400).json({
+      error: `Leave dates must be within ${LEAVE_YEAR_WINDOW} years of the current year (${currentYearNumber}).`
+    });
+  }
+  if (calendarDaysInclusive(startDate, endDate) > MAX_LEAVE_RANGE_DAYS) {
+    return res.status(400).json({
+      error: `A leave request cannot span more than ${MAX_LEAVE_RANGE_DAYS} calendar days.`
+    });
+  }
+
+  let days;
+  if (halfDay) {
+    if (startDate !== endDate) {
+      return res.status(400).json({ error: 'Half-day leave must start and end on the same date.' });
+    }
+    if (!isWorkingDay(startDate)) {
+      return res.status(400).json({ error: 'Half-day leave cannot be taken on a weekend or holiday.' });
+    }
+    days = 0.5;
+  } else {
+    days = countWorkdaysWithHolidays(startDate, endDate);
+    if (days <= 0) {
+      return res.status(400).json({
+        error: 'The selected dates contain no working days. Weekends and company holidays are not counted.'
+      });
+    }
+  }
+
+  const overlap = db
+    .prepare(
+      `SELECT id FROM leave_requests
+       WHERE employee_id = ? AND status IN ('Pending', 'Approved')
+         AND start_date <= ? AND end_date >= ?`
+    )
+    .get(employeeId, endDate, startDate);
+  if (overlap) {
+    return res
+      .status(409)
+      .json({ error: 'This employee already has a pending or approved leave request overlapping these dates.' });
+  }
+
+  const entitlement = LEAVE_ENTITLEMENTS[leaveType];
+  if (entitlement !== null) {
+    const year = startDate.slice(0, 4);
+    const balances = getLeaveBalances(employeeId, year);
+    const balance = balances.find((b) => b.type === leaveType);
+    if (balance && balance.available < days) {
+      const available = Math.max(0, balance.available);
+      const label = days === 0.5 ? '0.5 day' : `${days} days`;
+      return res.status(400).json({
+        error: `Not enough ${leaveType.toLowerCase()} leave. ${available} day${available === 1 ? '' : 's'} available, ${label} requested.`
+      });
+    }
+  }
+
+  const result = db
+    .prepare(
+      `INSERT INTO leave_requests (employee_id, leave_type, start_date, end_date, days, reason, half_day)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(employeeId, leaveType, startDate, endDate, days, reason, halfDay);
+
+  const item = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(Number(result.lastInsertRowid));
+  const dateLabel = startDate === endDate ? startDate : `${startDate} to ${endDate}`;
+  logAudit(
+    req,
+    'applied leave',
+    'Leave',
+    item.id,
+    `${employee.first_name} ${employee.last_name} · ${leaveType}${halfDay ? ' (half day)' : ''} · ${dateLabel} · ${days} day(s)`
+  );
+  notifyUsers(managerUserIds(), {
+    title: 'New leave request',
+    body: `${employee.first_name} ${employee.last_name} applied for ${leaveType.toLowerCase()} leave${halfDay ? ' (half day)' : ''} on ${dateLabel}.`,
+    type: 'leave',
+    link: '/leave?status=Pending'
+  });
+
+  res.status(201).json({ item });
+});
+
+router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
+  const id = Number(req.params.id);
+  const body = req.body ?? {};
+  const status = str(body.status);
+  const reviewNote = str(body.review_note).slice(0, 500);
+
+  if (!['Approved', 'Rejected'].includes(status)) {
+    return res.status(400).json({ error: 'Review decision must be Approved or Rejected.' });
+  }
+
+  const leave = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
+  if (!leave) return res.status(404).json({ error: 'Leave request not found.' });
+  if (leave.status !== 'Pending') {
+    return res.status(409).json({ error: 'This request has already been reviewed.' });
+  }
+
+  const employee = db.prepare('SELECT first_name, last_name FROM employees WHERE id = ?').get(leave.employee_id);
+
+  if (status === 'Approved') {
+    const entitlement = LEAVE_ENTITLEMENTS[leave.leave_type];
+    if (entitlement !== null) {
+      const year = leave.start_date.slice(0, 4);
+      const balance = getLeaveBalances(leave.employee_id, year).find((b) => b.type === leave.leave_type);
+      if (balance && balance.used + leave.days > entitlement) {
+        return res.status(400).json({
+          error: `Approving this request would exceed the employee's ${leave.leave_type.toLowerCase()} leave balance.`
+        });
+      }
+    }
+  }
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `UPDATE leave_requests
+       SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?
+       WHERE id = ?`
+    ).run(status, req.user.id, nowStamp(), reviewNote, id);
+
+    if (status === 'Approved') {
+      const upsert = db.prepare(
+        `INSERT INTO attendance (employee_id, date, status, check_in, check_out, notes)
+         VALUES (?, ?, ?, NULL, NULL, ?)
+         ON CONFLICT (employee_id, date) DO UPDATE SET
+           status = excluded.status, check_in = NULL, check_out = NULL, notes = excluded.notes`
+      );
+      const dates = leave.half_day
+        ? isWorkingDay(leave.start_date)
+          ? [leave.start_date]
+          : []
+        : workingDaysInRange(leave.start_date, leave.end_date);
+      const attStatus = leave.half_day ? 'Half Day' : 'Leave';
+      const note = `Approved ${leave.leave_type.toLowerCase()} leave${leave.half_day ? ' (half day)' : ''}`;
+      for (const dateStr of dates) {
+        upsert.run(leave.employee_id, dateStr, attStatus, note);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const dateLabel =
+    leave.start_date === leave.end_date ? leave.start_date : `${leave.start_date} to ${leave.end_date}`;
+  logAudit(
+    req,
+    `${status === 'Approved' ? 'approved' : 'rejected'} leave`,
+    'Leave',
+    leave.id,
+    `${employee.first_name} ${employee.last_name} · ${leave.leave_type}${leave.half_day ? ' (half day)' : ''} · ${dateLabel}${reviewNote ? ` · ${reviewNote}` : ''}`
+  );
+
+  const employeeUserId = userForEmployee(leave.employee_id);
+  if (employeeUserId) {
+    notifyUsers([employeeUserId], {
+      title: `Leave ${status.toLowerCase()}`,
+      body: `Your ${leave.leave_type.toLowerCase()} leave${leave.half_day ? ' (half day)' : ''} for ${dateLabel} was ${status.toLowerCase()}.${reviewNote ? ` Note: ${reviewNote}` : ''}`,
+      type: 'leave',
+      link: '/leave'
+    });
+  }
+
+  const updated = db
+    .prepare(
+      `SELECT l.*, e.first_name, e.last_name, e.employee_code, d.name AS department_name,
+              d.code AS department_code, u.name AS reviewed_by_name
+       FROM leave_requests l JOIN employees e ON e.id = l.employee_id
+       LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN users u ON u.id = l.reviewed_by WHERE l.id = ?`
+    )
+    .get(id);
+  res.json({ item: updated });
+});
+
+router.patch('/:id/cancel', (req, res) => {
+  const id = Number(req.params.id);
+  const leave = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
+  if (!leave) return res.status(404).json({ error: 'Leave request not found.' });
+
+  if (req.user.role === 'employee' && req.user.employeeId !== leave.employee_id) {
+    return res.status(403).json({ error: 'You can only cancel your own leave requests.' });
+  }
+  if (leave.status !== 'Pending') {
+    return res.status(409).json({ error: 'Only pending requests can be cancelled.' });
+  }
+
+  db.prepare("UPDATE leave_requests SET status = 'Cancelled' WHERE id = ?").run(id);
+  const item = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
+  logAudit(req, 'cancelled leave', 'Leave', id, `${leave.leave_type} leave · ${leave.start_date} to ${leave.end_date}`);
+  res.json({ item });
+});
+
+export default router;

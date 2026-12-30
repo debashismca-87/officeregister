@@ -1,0 +1,364 @@
+import { Router } from 'express';
+import { db } from '../db.mjs';
+import { authRequired, requireRole } from '../auth.mjs';
+import {
+  isMonthStr,
+  monthBounds,
+  monthOf,
+  nowStamp,
+  round2,
+  str,
+  todayStr
+} from '../util.mjs';
+import { logAudit } from '../audit.mjs';
+import { managerUserIds, notifyUsers, userForEmployee } from '../notify.mjs';
+
+const router = Router();
+router.use(authRequired);
+
+const STATUS_RANK = { Draft: 0, Processed: 1, Paid: 2 };
+const PF_WAGE_CAP = 15000;
+
+function getLock(month) {
+  return db.prepare('SELECT * FROM payroll_locks WHERE month = ?').get(month) ?? null;
+}
+
+function assertUnlocked(month, res) {
+  const lock = getLock(month);
+  if (lock?.locked) {
+    res.status(409).json({ error: `Payroll for ${month} is locked. Unlock it before making changes.` });
+    return false;
+  }
+  return true;
+}
+
+export function statutoryDefaults(employee, basic, allowances = 0, bonus = 0) {
+  const gross = basic + allowances + bonus;
+  const pf = employee.pf_enabled
+    ? Math.min(Math.round(Math.min(basic, PF_WAGE_CAP) * 0.12), Math.round(PF_WAGE_CAP * 0.12))
+    : 0;
+  const esi = employee.esi_enabled && gross <= 21000 ? Math.round(gross * 0.0075) : 0;
+  const pt = employee.pt_enabled && gross >= 15000 ? 200 : 0;
+  return { pf, esi, pt };
+}
+
+router.get('/', requireRole('admin', 'hr'), (req, res) => {
+  const month = isMonthStr(req.query.month) ? req.query.month : monthOf(todayStr());
+  const rows = db
+    .prepare(
+      `SELECT p.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo,
+              d.name AS department_name, d.code AS department_code
+       FROM payroll p JOIN employees e ON e.id = p.employee_id
+       LEFT JOIN departments d ON d.id = e.department_id
+       WHERE p.month = ? ORDER BY d.name, e.first_name, e.last_name`
+    )
+    .all(month);
+
+  const totals = rows.reduce(
+    (acc, row) => {
+      acc.basic = round2(acc.basic + Number(row.basic_salary));
+      acc.allowances = round2(acc.allowances + Number(row.allowances));
+      acc.bonus = round2(acc.bonus + Number(row.bonus));
+      acc.arrears = round2(acc.arrears + Number(row.arrears));
+      acc.pf = round2(acc.pf + Number(row.pf));
+      acc.esi = round2(acc.esi + Number(row.esi));
+      acc.professional_tax = round2(acc.professional_tax + Number(row.professional_tax));
+      acc.tds = round2(acc.tds + Number(row.tds));
+      acc.other_deductions = round2(acc.other_deductions + Number(row.other_deductions));
+      acc.deductions = round2(acc.deductions + Number(row.deductions));
+      acc.net = round2(acc.net + Number(row.net_pay));
+      if (row.status === 'Paid') acc.paid += 1;
+      if (row.status === 'Processed') acc.processed += 1;
+      if (row.status === 'Draft') acc.draft += 1;
+      return acc;
+    },
+    {
+      basic: 0,
+      allowances: 0,
+      bonus: 0,
+      arrears: 0,
+      pf: 0,
+      esi: 0,
+      professional_tax: 0,
+      tds: 0,
+      other_deductions: 0,
+      deductions: 0,
+      net: 0,
+      paid: 0,
+      processed: 0,
+      draft: 0
+    }
+  );
+
+  const activeEmployees = db
+    .prepare("SELECT COUNT(*) AS c FROM employees WHERE status != 'Resigned'")
+    .get().c;
+  const lock = getLock(month);
+
+  res.json({
+    month,
+    rows,
+    totals,
+    activeEmployees,
+    locked: Boolean(lock?.locked),
+    lock: lock?.locked ? { at: lock.locked_at, by: lock.locked_by } : null
+  });
+});
+
+router.get('/mine', (req, res) => {
+  if (!req.user.employeeId) return res.json({ items: [] });
+  const items = db
+    .prepare('SELECT * FROM payroll WHERE employee_id = ? ORDER BY month DESC')
+    .all(req.user.employeeId);
+  res.json({ items });
+});
+
+router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
+  const body = req.body ?? {};
+  const month = str(body.month);
+  if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
+  if (!assertUnlocked(month, res)) return;
+
+  const { end } = monthBounds(month);
+  const employees = db
+    .prepare(
+      "SELECT id, first_name, last_name, monthly_salary, pf_enabled, esi_enabled, pt_enabled FROM employees WHERE status != 'Resigned' AND joining_date <= ? ORDER BY id"
+    )
+    .all(end);
+
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO payroll
+      (employee_id, month, basic_salary, allowances, bonus, arrears, pf, esi, professional_tax,
+       tds, other_deductions, deductions, net_pay, status)
+     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, 0, 0, ?, ?, 'Draft')`
+  );
+
+  let created = 0;
+  db.exec('BEGIN');
+  try {
+    for (const emp of employees) {
+      const basic = Number(emp.monthly_salary);
+      const allowances = Math.round(basic * 0.1);
+      const { pf, esi, pt } = statutoryDefaults(emp, basic, allowances, 0);
+      const deductions = round2(pf + esi + pt);
+      const net = round2(basic + allowances - deductions);
+      const result = insert.run(emp.id, month, basic, allowances, pf, esi, pt, deductions, net);
+      created += Number(result.changes);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  logAudit(req, 'generated payroll', 'Payroll', month, `${created} draft payslip(s) generated for ${month}`);
+  res.json({
+    month,
+    created,
+    skipped: employees.length - created,
+    message:
+      created > 0
+        ? `Generated ${created} payslip${created === 1 ? '' : 's'} for ${month}${employees.length - created > 0 ? `, ${employees.length - created} already existed` : ''}.`
+        : `All active employees already have a payslip for ${month}.`
+  });
+});
+
+router.post('/lock', requireRole('admin', 'hr'), (req, res) => {
+  const month = str(req.body?.month);
+  if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
+  db.prepare(
+    `INSERT INTO payroll_locks (month, locked, locked_at, locked_by) VALUES (?, 1, ?, ?)
+     ON CONFLICT (month) DO UPDATE SET locked = 1, locked_at = excluded.locked_at, locked_by = excluded.locked_by`
+  ).run(month, nowStamp(), req.user.name);
+  logAudit(req, 'locked payroll', 'Payroll', month, `${month} locked by ${req.user.name}`);
+  res.json({ month, locked: true });
+});
+
+router.post('/unlock', requireRole('admin'), (req, res) => {
+  const month = str(req.body?.month);
+  if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
+  db.prepare('UPDATE payroll_locks SET locked = 0, locked_at = ?, locked_by = ? WHERE month = ?').run(
+    nowStamp(),
+    req.user.name,
+    month
+  );
+  logAudit(req, 'unlocked payroll', 'Payroll', month, `${month} unlocked by ${req.user.name}`);
+  res.json({ month, locked: false });
+});
+
+router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
+  const month = str(req.body?.month);
+  if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
+  if (!assertUnlocked(month, res)) return;
+
+  const processed = db
+    .prepare(
+      `SELECT p.id, p.employee_id, e.first_name, e.last_name
+       FROM payroll p JOIN employees e ON e.id = p.employee_id
+       WHERE p.month = ? AND p.status = 'Processed'`
+    )
+    .all(month);
+  const drafts = db
+    .prepare("SELECT COUNT(*) AS c FROM payroll WHERE month = ? AND status = 'Draft'")
+    .get(month).c;
+
+  if (processed.length === 0) {
+    return res.json({
+      month,
+      updated: 0,
+      message:
+        drafts > 0
+          ? `No processed payslips to mark paid. Mark ${drafts} draft payslip${drafts === 1 ? '' : 's'} as processed first.`
+          : `No payslips found for ${month}.`
+    });
+  }
+
+  const today = todayStr();
+  const update = db.prepare(
+    "UPDATE payroll SET status = 'Paid', payment_date = ?, processed_at = COALESCE(processed_at, ?) WHERE id = ?"
+  );
+  db.exec('BEGIN');
+  try {
+    for (const row of processed) update.run(today, nowStamp(), row.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  for (const row of processed) {
+    const userId = userForEmployee(row.employee_id);
+    if (userId) {
+      notifyUsers([userId], {
+        title: 'Payslip paid',
+        body: `Your payslip for ${month} has been marked paid.`,
+        type: 'payroll',
+        link: '/payroll'
+      });
+    }
+  }
+
+  logAudit(req, 'marked payslips paid', 'Payroll', month, `${processed.length} payslip(s) marked paid for ${month}`);
+  res.json({
+    month,
+    updated: processed.length,
+    drafts,
+    message: `Marked ${processed.length} processed payslip${processed.length === 1 ? '' : 's'} as paid${drafts > 0 ? ` (${drafts} draft${drafts === 1 ? '' : 's'} still pending processing)` : ''}.`
+  });
+});
+
+router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
+  const id = Number(req.params.id);
+  const body = req.body ?? {};
+  const row = db.prepare('SELECT * FROM payroll WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: 'Payslip not found.' });
+  if (!assertUnlocked(row.month, res)) return;
+  if (row.status === 'Paid') {
+    return res.status(409).json({ error: 'Paid payslips are locked and cannot be edited.' });
+  }
+
+  const numericFields = ['allowances', 'bonus', 'arrears', 'pf', 'esi', 'professional_tax', 'tds', 'other_deductions'];
+  const values = {
+    allowances: Number(row.allowances),
+    bonus: Number(row.bonus),
+    arrears: Number(row.arrears),
+    pf: Number(row.pf),
+    esi: Number(row.esi),
+    professional_tax: Number(row.professional_tax),
+    tds: Number(row.tds),
+    other_deductions: Number(row.other_deductions)
+  };
+  for (const field of numericFields) {
+    if (body[field] !== undefined) {
+      const num = Number(body[field]);
+      if (!Number.isFinite(num) || num < 0) {
+        return res.status(400).json({ error: `${field.replace('_', ' ')} must be a number of 0 or more.` });
+      }
+      values[field] = round2(num);
+    }
+  }
+
+  let status = row.status;
+  if (body.status !== undefined) {
+    const nextStatus = str(body.status);
+    if (!(nextStatus in STATUS_RANK)) return res.status(400).json({ error: 'Payslip status is invalid.' });
+    if (STATUS_RANK[nextStatus] < STATUS_RANK[row.status]) {
+      return res.status(400).json({ error: 'Payslip status cannot move backwards.' });
+    }
+    status = nextStatus;
+  }
+
+  const notes = body.notes !== undefined ? str(body.notes).slice(0, 500) : row.notes;
+  const deductions = round2(
+    values.pf + values.esi + values.professional_tax + values.tds + values.other_deductions
+  );
+  const netPay = round2(Number(row.basic_salary) + values.allowances + values.bonus + values.arrears - deductions);
+  if (netPay < 0) return res.status(400).json({ error: 'Net pay cannot be negative.' });
+
+  const statusChanged = status !== row.status;
+  const processedAt = status !== 'Draft' ? row.processed_at || nowStamp() : row.processed_at;
+  const paymentDate = status === 'Paid' ? row.payment_date || todayStr() : row.payment_date;
+
+  db.prepare(
+    `UPDATE payroll SET
+       allowances = ?, bonus = ?, arrears = ?, pf = ?, esi = ?, professional_tax = ?, tds = ?,
+       other_deductions = ?, deductions = ?, net_pay = ?, status = ?, notes = ?,
+       processed_at = ?, payment_date = ?
+     WHERE id = ?`
+  ).run(
+    values.allowances,
+    values.bonus,
+    values.arrears,
+    values.pf,
+    values.esi,
+    values.professional_tax,
+    values.tds,
+    values.other_deductions,
+    deductions,
+    netPay,
+    status,
+    notes,
+    processedAt,
+    paymentDate,
+    id
+  );
+
+  const employee = db.prepare('SELECT first_name, last_name FROM employees WHERE id = ?').get(row.employee_id);
+  logAudit(
+    req,
+    'updated payslip',
+    'Payroll',
+    id,
+    `${employee.first_name} ${employee.last_name} · ${row.month}${statusChanged ? ` · status ${row.status} → ${status}` : ' · amounts adjusted'}`
+  );
+
+  if (statusChanged && (status === 'Processed' || status === 'Paid')) {
+    const userId = userForEmployee(row.employee_id);
+    if (userId) {
+      notifyUsers([userId], {
+        title: `Payslip ${status.toLowerCase()}`,
+        body: `Your payslip for ${row.month} is now ${status}.`,
+        type: 'payroll',
+        link: '/payroll'
+      });
+    }
+  }
+
+  const updated = db.prepare('SELECT * FROM payroll WHERE id = ?').get(id);
+  res.json({ item: updated });
+});
+
+router.delete('/:id', requireRole('admin', 'hr'), (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM payroll WHERE id = ?').get(id);
+  if (!row) return res.status(404).json({ error: 'Payslip not found.' });
+  if (!assertUnlocked(row.month, res)) return;
+  if (row.status !== 'Draft') {
+    return res.status(409).json({ error: 'Only draft payslips can be deleted.' });
+  }
+  db.prepare('DELETE FROM payroll WHERE id = ?').run(id);
+  logAudit(req, 'deleted draft payslip', 'Payroll', id, `Employee #${row.employee_id} · ${row.month}`);
+  res.json({ message: 'Draft payslip deleted.' });
+});
+
+export default router;

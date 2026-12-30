@@ -1,0 +1,254 @@
+# Business Rules
+
+This document is the single source of truth for the rules the API enforces. Where a rule is implemented in code, the file is named so you know where to change it.
+
+## Working days, weekends and holidays
+
+Implemented in `server/calendar.mjs` and `server/util.mjs`.
+
+- The working week is **Monday–Friday**. Saturdays and Sundays are never working days.
+- Any date present in the `holidays` table is **not** a working day.
+- `workingDaysInRange(start, end)` returns the sorted list of dates in the inclusive range that are neither weekends nor holidays.
+- `countWorkdaysWithHolidays(start, end)` returns that list's length.
+- `isWorkingDay(date)` is false for weekends and holidays.
+- Client-side preview uses the same logic with the holiday list fetched from `/api/holidays` (`format.js`: `countWorkdays(start, end, holidays)`, `isWorkingDayStr`). The server is always authoritative.
+- Weekends/holidays are excluded everywhere: leave requests, overlap checks (by date range regardless), half-day validation, approval attendance marking, register weekend shading, and leave calendar classification.
+
+## Leave rules
+
+Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, constants in `server/util.mjs`.
+
+### Types and entitlements per calendar year
+
+| Type | Annual entitlement |
+|---|---|
+| Casual | 12 days |
+| Sick | 10 days |
+| Earned | 15 days |
+| Comp Off | uncapped (`null`) |
+| Unpaid | uncapped (`null`) |
+
+### Balance calculation (`getLeaveBalances(employeeId, year)`)
+
+- **used** = sum of `days` for requests with `status = 'Approved'` and `substr(start_date, 1, 4) = year`.
+- **pending** = sum of `days` for requests with `status = 'Pending'` and `substr(start_date, 1, 4) = year`.
+- **remaining** = `entitlement - used` (clamped at 0); `null` for uncapped types.
+- **available** = `entitlement - used - pending` (clamped at 0); `null` for uncapped types.
+- Balance "year" is the year of the request's `start_date`. A request starting 2027-01-04 counts against 2027.
+
+### Applying (`POST /api/leaves`)
+
+- Target: the caller's linked employee; a manager may specify `employee_id` (on-behalf). Target must exist and `status != 'Resigned'`; a manager without `employee_id` and without a linked employee gets 400 ("Select the employee…"). Employees can only apply for themselves.
+- `leave_type` ∈ Casual, Sick, Earned, Comp Off, Unpaid. `start_date` and `end_date` are valid `YYYY-MM-DD`, `start_date <= end_date`. `reason` required, 1–500 chars.
+- **Half day** (`half_day: true`): `start_date === end_date`; that date must be a working day; `days = 0.5`.
+- **Normal**: `days = countWorkdaysWithHolidays(start, end)`; if 0 → 400 ("no working days").
+- **Overlap** (409): any request for the same employee with `status IN ('Pending','Approved')` where `start_date <= new_end AND end_date >= new_start`. Rejected/Cancelled requests do not block.
+- **Date window** (400, enforced before any day counting): both dates must be within `LEAVE_YEAR_WINDOW` (2 years) of the server's current year — implausible years such as 2099 are rejected.
+- **Range limit** (400, enforced before any day counting): the inclusive calendar-day span must be ≤ `MAX_LEAVE_RANGE_DAYS` (366). Both the window and the range checks use O(1) arithmetic (`calendarDaysInclusive`), so very long ranges such as 2030-01-01 → 9999-12-31 are rejected immediately instead of iterating day by day and blocking the single-threaded server. Constants live in `server/util.mjs`.
+- **Balance** (400): for capped types, `available` in the request year must be ≥ `days` (so pending requests already reserve balance).
+- Created with `status = 'Pending'`, `half_day` flag, `days`, `created_at` now. Audit "applied leave", notify all active managers.
+
+### Review (`PATCH /api/leaves/:id/review`, admin/HR)
+
+- Decision must be `Approved` or `Rejected`; request must exist (404) and be `Pending` (409 otherwise).
+- On **Approval**, capped types are re-checked: `used + days > entitlement` → 400 (used excludes this pending request because it is not approved yet).
+- In one transaction:
+  - set `status`, `reviewed_by`, `reviewed_at`, `review_note` (≤ 500 chars);
+  - on approval, for each date to mark (all working days in range, or the single date for a half-day request): upsert attendance `(employee_id, date)` with `status = 'Leave'` (or `'Half Day'` for half-day), `check_in = NULL`, `check_out = NULL`, `notes = 'Approved <type> leave[ (half day)]'`. Weekends and holidays are skipped; an existing record on that date is replaced.
+- Audit "approved leave"/"rejected leave" with details.
+- Notify the employee's linked user (if any) with title "Leave approved"/"Leave rejected" and body containing type, half-day note, date range and review note.
+- Rejection leaves attendance untouched.
+
+### Cancel (`PATCH /api/leaves/:id/cancel`)
+
+- Only the owning employee (matching `req.user.employeeId`) or a manager may cancel; managers may cancel any pending request (including on-behalf ones). Non-owner employee → 403; non-Pending → 409. Audit "cancelled leave".
+
+## Attendance rules
+
+Implemented in `server/routes/attendance.mjs` and `server/util.mjs`.
+
+- **Statuses:** `Present`, `WFH`, `Half Day`, `Leave`, `Absent`.
+- **One record per employee per date** (`UNIQUE(employee_id, date)`); manager marking is an upsert replacing status, times and notes.
+- **Check-in** (`POST /attendance/check-in`):
+  - requires a linked employee profile (400 otherwise), employee not Resigned (400), no Approved leave covering today (400), no existing `check_in` today (409);
+  - stores today's date, status `Present` (if an existing record is `WFH`, it stays `WFH`; otherwise it becomes `Present`), `check_in = HH:MM` local time.
+  - If a record already exists for today with `check_in = NULL` (e.g., seeded as Present), check-in fills it in.
+- **Check-out** (`POST /attendance/check-out`): requires today's record with a `check_in` (400 "Check in before checking out.") and no existing `check_out` (409); stores `check_out = HH:MM` local time.
+- **Derived fields** (`enrichAttendanceRecord`): `late = check_in > '09:45'` (strictly later; 09:45 itself is not late); `overtime_minutes` = minutes past 18:30 (`check_out - 1110` if `check_out > '18:30'`, else 0). Constants `LATE_AFTER`, `OVERTIME_AFTER` in `server/util.mjs`.
+- **Manager mark** (`POST /attendance/mark`): validates employee exists, date, status, optional `HH:MM` times; upserts. **Clear** (`DELETE /attendance/:id`) removes the record. Both audited with employee/date/status details.
+- **Manager register:** non-resigned employees only; resigned employees' records are hidden from the matrix (but still in the database until deletion).
+- **Attendance %** (Reports → Attendance): `(Present + WFH + 0.5 × Half Day) / (Present + WFH + Half Day + Absent)` × 100, rounded; `—` when the denominator is 0. `Leave` records are excluded from both numerator and denominator.
+- **Dashboard exceptions today** (priority order): employee has no record today → `Not marked`; record status `Absent` → `Absent`; status `Leave` → `On leave`; `check_in > 09:45` → `Late` (even if WFH/Half Day); otherwise normal. Up to 12 entries shown.
+
+## Payroll rules
+
+Implemented in `server/routes/payroll.mjs`.
+
+### Generation (`POST /payroll/generate`)
+
+- Valid `YYYY-MM`; blocked (409) when `payroll_locks.locked = 1` for the month.
+- Scope: employees with `status != 'Resigned'` and `joining_date <= last day of month`.
+- For each, if no row exists (unique `(employee_id, month)` with `INSERT OR IGNORE`):
+  - `basic_salary = monthly_salary`
+  - `allowances = round(basic × 0.10)`
+  - `bonus = 0`, `arrears = 0`, `tds = 0`, `other_deductions = 0`
+  - `pf` = if `pf_enabled`: `min(round(min(basic, 15000) × 0.12), 1800)` else 0
+  - `esi` = if `esi_enabled` and `gross <= 21000`: `round(gross × 0.0075)` else 0, where `gross = basic + allowances + bonus`
+  - `professional_tax` = if `pt_enabled` and `gross >= 15000`: `200` else 0
+  - `deductions = pf + esi + professional_tax`
+  - `net_pay = basic + allowances + bonus + arrears − deductions`
+  - `status = 'Draft'`
+- Existing rows for the month are never modified.
+- Response includes `created` and `skipped`; audit "generated payroll".
+
+### Editing (`PATCH /payroll/:id`)
+
+- Month must be unlocked (409) and the row must not be `Paid` (409).
+- Amount fields: `allowances`, `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions` — each must be a finite number ≥ 0 (rounded to 2 decimals); omitted fields keep their current values.
+- `deductions` is always recomputed as the sum of the five deduction fields (even when only retained values are used).
+- `net_pay = basic + allowances + bonus + arrears − deductions`; `< 0` → 400.
+- `status`: Draft → Draft/Processed/Paid; Processed → Processed/Paid; Paid → blocked entirely by the paid lock. Moving backwards is 400.
+- `processed_at` is set the first time status leaves Draft; `payment_date` is set to today the first time status becomes Paid.
+- `notes` ≤ 500 chars.
+- Audit "updated payslip" (mentions status transition or "amounts adjusted"). When the status changes to Processed or Paid, the linked employee user is notified.
+- Paid rows are read-only in the UI (open modal exposes only Print).
+
+### Bulk mark paid (`POST /payroll/mark-paid`)
+
+- Month unlocked (409 otherwise). Selects all rows with `status = 'Processed'`: each becomes `Paid` with `payment_date = today` (`processed_at` filled if missing). Draft rows are untouched. Each affected employee's linked user is notified ("Payslip paid"). Returns `{ updated, drafts, message }`; when no processed rows exist the message explains that drafts must be processed first (or that there are no payslips).
+- Audit "marked payslips paid".
+
+### Locking
+
+- `POST /payroll/lock` (admin/HR) and `POST /payroll/unlock` (admin only) upsert `payroll_locks`. When locked, generate, payslip PATCH/DELETE and mark-paid all return 409. Locking is allowed even with draft rows (an admin can unlock to continue). Audited as "locked payroll"/"unlocked payroll".
+
+### Deleting
+
+- `DELETE /payroll/:id`: Draft rows only (409 otherwise), month unlocked (409). Audited.
+
+### Employee view
+
+- `GET /payroll/mine` returns the employee's own rows in any status (Draft, Processed, Paid) newest month first. The payslip modal shows the full earnings/deduction breakdown.
+
+## Onboarding rules
+
+Template (`ONBOARDING_TEMPLATE` in `server/onboarding-utils.mjs`), in order:
+
+| # | Task | Assignee | Due offset (days) |
+|---|---|---|---|
+| 1 | Share signed offer and appointment letter | HR | 0 |
+| 2 | Collect bank details and PAN for payroll | Finance | 1 |
+| 3 | Set up laptop, email and portal accounts | IT | 0 |
+| 4 | Prepare ID card and office access pass | Admin | 0 |
+| 5 | Induction, team introduction and HR policy briefing | HR | 0 |
+| 6 | Upload ID proof and educational certificates | Employee | 1 |
+| 7 | Sign code of conduct and HR policy acknowledgement | Employee | 2 |
+| 8 | PF and ESI enrolment forms | Finance | 4 |
+| 9 | Assign reporting manager and probation goals | Manager | 6 |
+| 10 | First-week check-in and onboarding feedback | HR | 14 |
+
+- **Creation:** `POST /employees`, `POST /employees/import` (valid rows) and the seed create one onboarding per employee. Base date = joining date if it is in the future, else today; `target_date = base + 14 days`; each task `due_date = base + offset`; initial status `Not started`. An employee can only have one onboarding record (`UNIQUE(employee_id)`).
+- **Status derivation (`recomputeOnboardingStatus`):** none done → `Not started`; all done → `Completed` with `completed_at` (preserved once set while completed); otherwise `In progress`. Reopening a task resets to `In progress`/`Not started` and clears `completed_at`.
+- **Task toggle:** managers can toggle any task. Employees may toggle only tasks on their own onboarding with `assignee === 'Employee'` (403 otherwise). Updates `done` and `done_at` (`nowStamp()` when done, NULL when reopened). When the status flips from non-Completed to Completed, managers are notified ("Onboarding completed").
+- **Workspace list** excludes onboarding records of resigned employees and sorts not-completed first, then newest joiners.
+- **Meta update:** managers can set `target_date` (valid date or null) and `notes` (≤ 500 chars).
+- All task toggles and meta updates are audited under entity type `Onboarding` (entity id = employee id).
+
+## Employee lifecycle rules
+
+Implemented in `server/routes/employees.mjs`.
+
+- **Employee code:** `EMP-` + zero-padded (4) next number = `MAX(numeric suffix) + 1` among `employee_code LIKE 'EMP-%'`.
+- **Email:** lowercased, unique across employees; when a linked portal user exists and the employee's email changes, the login email is updated in the same transaction (must remain unique among users). Creating an employee with a login also requires the email to be unused on `users`.
+- **Reporting manager:** optional; must be an existing employee; on update cannot be the employee themselves.
+- **Dates:** `dob`, `joining_date`, `probation_end_date`, `confirmation_date`, `exit_date` (when provided) must be valid calendar dates.
+- **Status / exit:** exit fields are stored as sent; the client clears exit date/reason unless status is Resigned. Resigned employees are excluded from register/dashboard/onboarding workspace/payroll generation; they can still be listed and edited.
+- **Portal login (create):** `create_login` requires password ≥ 6 chars; role employee/hr (admin only by an admin caller); creates `users` row with `must_change_password = 1` and `active = 1`.
+- **Portal login (update):** login role/active/password are not editable from the employee form; administrators manage them in Portal users.
+- **Photo:** manager or the employee themselves; data URL PNG/JPEG/WebP; ≤ 1.5 MB string; `null` removes.
+- **Import:** up to 500 rows; rows are validated independently; `department` resolves by department name/code/numeric id (case-insensitive for names/codes); duplicate emails within the batch or database are rejected per row; valid rows are inserted in one transaction; row numbers in errors are `index + 2` (CSV header is line 1).
+- **Delete (admin only):** refused with **400** when the employee record is linked to the caller's own portal account (prevents deleting the signed-in admin's login through the employee record). Refused with **409** when the employee has any payslip with status `Processed` or `Paid`, or any payslip whose month is locked in `payroll_locks` — the admin is told to mark the employee `Resigned` instead so payroll history is kept. Otherwise: transaction deletes the linked `users` row, then the employee; FK cascades remove attendance, leave requests, remaining Draft/unlocked payroll rows, employee documents, onboarding + tasks. Departments are unaffected. `users.employee_id` on *other* users referencing the employee is `SET NULL` by FK. Audit "deleted employee".
+
+## Portal user rules
+
+Implemented in `server/routes/users.mjs` (admin only).
+
+- **Create:** name required; valid email (lowercased, unique among users); password ≥ 6; role ∈ admin/hr/employee; optional `employee_id` must exist and not already be linked to another user. New users start `active = 1`, `must_change_password = 1`.
+- **Update:** any subset of name/email/role/active/password/employee_id. Setting a non-empty password hashes it and sets `must_change_password = 1`. Email unique; employee link unique excluding self. **Self-protection:** an admin cannot set their own `active = 0` or change their own role away from `admin`; cannot delete themselves.
+- **Delete:** allowed for other users; the employee record stays and is just unlinked (`employee_id` on the user row is gone; other data untouched).
+- **Password change:** `POST /auth/change-password` verifies the current password, sets a new hash (≥ 6) and clears `must_change_password`. Audited as "changed password".
+- **Login rate limit:** 10 failed attempts per `ip|email` in 15 minutes → 429 (in-memory; cleared on success/restart).
+
+## Notification catalogue
+
+Notifications are written by `notifyUsers(userIds, { title, body, type, link })`; managers = all users with `active = 1` and role admin or hr.
+
+| Trigger | Recipients | Title | Type | Link |
+|---|---|---|---|---|
+| `POST /leaves` | Managers | New leave request | leave | `/leave?status=Pending` |
+| Leave reviewed (approve or reject) | Linked user of the employee | Leave approved / Leave rejected | leave | `/leave` |
+| `POST /employees` | Managers | New employee onboarded | onboarding | `/onboarding` |
+| `POST /employees/import` (created > 0) | Managers | N employee(s) imported | onboarding | `/onboarding` |
+| Payslip status → Processed or Paid (`PATCH /payroll/:id`) | Employee's linked user | Payslip processed / Payslip paid | payroll | `/payroll` |
+| `POST /payroll/mark-paid` (per updated row) | Each employee's linked user | Payslip paid | payroll | `/payroll` |
+| Onboarding completed (task toggle) | Managers | Onboarding completed | onboarding | `/onboarding` |
+
+Users only ever see their own notifications (`GET /notifications`, mark read), newest unread-first; the bell shows the unread count and refreshes every 60 seconds / on focus. Mark-read and read-all are per user.
+
+## Audit log catalogue
+
+`logAudit(req, action, entityType, entityId, details)` writes to `audit_log` (actor `req.user.id` + name snapshot; failures are logged and never break the request).
+
+| Entity type | Actions | Where |
+|---|---|---|
+| Employee | `created employee`, `updated employee`, `deleted employee`, `updated photo`, `removed photo`, `imported employees` | employees.mjs |
+| Leave | `applied leave`, `approved leave`, `rejected leave`, `cancelled leave` | leaves.mjs |
+| Attendance | `checked in`, `checked out`, `marked attendance`, `cleared attendance` | attendance.mjs |
+| Payroll | `generated payroll`, `updated payslip`, `deleted draft payslip`, `locked payroll`, `unlocked payroll`, `marked payslips paid` | payroll.mjs |
+| Onboarding | `completed onboarding task`, `reopened onboarding task`, `updated onboarding` | onboarding.mjs |
+| Document | `uploaded document`, `deleted document` | documents.mjs |
+| Holiday | `created holiday`, `updated holiday`, `deleted holiday`, `imported holidays` | holidays.mjs |
+| Department | (department CRUD is not currently audited) | departments.mjs |
+| User | `created portal user`, `updated portal user`, `deleted portal user`, `changed password` | users.mjs, auth.mjs |
+
+The Activity report shows the newest 250 entries (or filtered by entity type) with export; `GET /api/audit` supports `limit` (1–300) and `entityType`.
+
+## Documents and photos
+
+- **Documents:** `title` (≤ 150) required; file name ≤ 200; category from the fixed list (otherwise Other); MIME must be one of `application/pdf`, `image/png`, `image/jpeg`, `image/webp`, `text/plain`, `text/csv`, `application/msword`, `application/vnd.openxmlformats-officedocument.wordprocessingml.document` (the client maps file extensions to these types); base64 body decoded, must be non-empty and ≤ 5 MB. Stored as BLOB. Downloads always check access (managers any; employees own documents only) and return `Content-Disposition: attachment`. Deleting is audited.
+- **Profile photos:** `data:image/(png|jpeg|webp);base64,...`, string ≤ 1,500,000 chars, or `null`. The client enforces 1 MB file size and image type before upload. Photos are echoed in `/auth/me`, employee list/detail, dashboard, leave/payroll/onboarding rows that join the employee.
+
+## First-login password policy
+
+- `must_change_password = 1` when: a portal user is created; a user's password is reset by an admin (PATCH with non-empty `password`); an employee is created with a portal login.
+- The SPA redirects any signed-in user with `mustChangePassword` to `/profile` (and other routes navigate back to `/profile`) until they submit `POST /auth/change-password` (which clears the flag). The API itself does not block other endpoints for such users — this is a client-side gate by design (documented limitation).
+- `must_change_password` is returned in `user` objects (`/auth/login`, `/auth/me`) and `login` objects (`GET /employees/:id`, `/users`).
+
+## Limits and constants reference
+
+| Rule | Value | Source |
+|---|---|---|
+| Timezone | Server local time (`toDateStr`, `timeNow`) | util.mjs |
+| Date format | `YYYY-MM-DD`; month `YYYY-MM`; time `HH:MM`; stamp `YYYY-MM-DD HH:MM:SS` | util.mjs |
+| Working week | Mon–Fri, excluding holidays table | calendar.mjs |
+| Leave entitlements | Casual 12, Sick 10, Earned 15, Comp Off/Unpaid uncapped | util.mjs |
+| Late threshold | `09:45` | util.mjs |
+| Overtime threshold | `18:30` | util.mjs |
+| PF | 12% of min(basic, 15000), capped at 1800 | payroll.mjs |
+| ESI | 0.75% of gross when enabled and gross ≤ 21000 | payroll.mjs |
+| Professional tax | 200 when enabled and gross ≥ 15000 | payroll.mjs |
+| Payroll gross | basic + allowances + bonus (+ arrears for net) | payroll.mjs |
+| Payroll net | basic + allowances + bonus + arrears − (pf + esi + pt + tds + other) | payroll.mjs |
+| Status order | Draft(0) < Processed(1) < Paid(2), forward only | payroll.mjs |
+| Onboarding target | base + 14 days (base = joining if future else today) | onboarding-utils.mjs |
+| Document upload | ≤ 5 MB; whitelisted MIME types | documents.mjs |
+| Photo upload | ≤ ~1 MB file; PNG/JPEG/WebP | employees.mjs / client |
+| CSV import max rows | 500 per request (employees, holidays) | employees.mjs / holidays.mjs |
+| Leave date window | ±2 years from the current year (`LEAVE_YEAR_WINDOW`) | util.mjs / routes/leaves.mjs |
+| Leave max range | 366 inclusive calendar days (`MAX_LEAVE_RANGE_DAYS`) | util.mjs / routes/leaves.mjs |
+| JSON body limit | 10 MB | index.mjs |
+| Password minimum | 6 characters | auth routes / users |
+| Token lifetime | 12 hours | auth.mjs |
+| Login rate limit | 10 failures / 15 min per ip+email | routes/auth.mjs |
+| Notification panel | latest 40, refresh 60s + on focus | notifications.mjs / NotificationBell.jsx |
+| Audit report | latest 250 shown; API limit 1–300 | Reports.jsx / audit.mjs |

@@ -1,0 +1,959 @@
+import { useEffect, useState } from 'react';
+import { CheckCheck, Download, Lock, LockOpen, Pencil, Plus, Printer, Trash2, Wallet } from 'lucide-react';
+import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
+import { useToast } from '../toast.jsx';
+import MonthPicker from '../components/MonthPicker.jsx';
+import {
+  Alert,
+  Avatar,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBlock,
+  Field,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  SkeletonTable,
+  StatusBadge
+} from '../ui.jsx';
+import { currentMonth, downloadCsv, formatCurrency, formatDate, formatMonth } from '../format.js';
+
+export default function Payroll() {
+  const { user } = useAuth();
+  if (user.role === 'employee') return <MyPayslips />;
+  return <PayrollRegister />;
+}
+
+function PayrollRegister() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [month, setMonth] = useState(currentMonth());
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [generateOpen, setGenerateOpen] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [busyDelete, setBusyDelete] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    api(`/payroll?month=${month}`)
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [month, reloadKey]);
+
+  async function generate() {
+    setGenerating(true);
+    try {
+      const res = await api('/payroll/generate', { method: 'POST', body: { month } });
+      toast.success(res.message);
+      setGenerateOpen(false);
+      setReloadKey((n) => n + 1);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setBusyDelete(true);
+    try {
+      await api(`/payroll/${deleting.id}`, { method: 'DELETE' });
+      toast.success('Draft payslip deleted.');
+      setDeleting(null);
+      setReloadKey((n) => n + 1);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusyDelete(false);
+    }
+  }
+
+  async function runConfirmAction() {
+    if (!confirmAction) return;
+    setActionBusy(true);
+    try {
+      if (confirmAction === 'lock') {
+        await api('/payroll/lock', { method: 'POST', body: { month } });
+        toast.success(`Payroll for ${formatMonth(month)} is now locked.`);
+      } else if (confirmAction === 'unlock') {
+        await api('/payroll/unlock', { method: 'POST', body: { month } });
+        toast.success(`Payroll for ${formatMonth(month)} is unlocked.`);
+      } else if (confirmAction === 'mark-paid') {
+        const res = await api('/payroll/mark-paid', { method: 'POST', body: { month } });
+        toast.success(res.message);
+      }
+      setConfirmAction(null);
+      setReloadKey((n) => n + 1);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  function exportCsv() {
+    if (!data || data.rows.length === 0) return;
+    downloadCsv(
+      `payroll-${month}.csv`,
+      [
+        'Employee',
+        'Employee code',
+        'Department',
+        'Basic salary',
+        'Allowances',
+        'Bonus',
+        'Arrears',
+        'PF',
+        'ESI',
+        'Professional tax',
+        'TDS',
+        'Other deductions',
+        'Total deductions',
+        'Net pay',
+        'Status',
+        'Payment date'
+      ],
+      data.rows.map((row) => [
+        `${row.first_name} ${row.last_name}`,
+        row.employee_code,
+        row.department_name || '',
+        row.basic_salary,
+        row.allowances,
+        row.bonus,
+        row.arrears,
+        row.pf,
+        row.esi,
+        row.professional_tax,
+        row.tds,
+        row.other_deductions,
+        row.deductions,
+        row.net_pay,
+        row.status,
+        row.payment_date || ''
+      ])
+    );
+    toast.success('Payroll register exported.');
+  }
+
+  const isFirstLoad = loading && !data;
+  const hasRows = Boolean(data && data.rows.length > 0);
+  const locked = Boolean(data?.locked);
+  const missing = data ? Math.max(0, data.activeEmployees - data.rows.length) : 0;
+
+  let metrics = [];
+  if (data) {
+    const gross =
+      (data.totals.basic || 0) + (data.totals.allowances || 0) + (data.totals.bonus || 0) + (data.totals.arrears || 0);
+    metrics = [
+      {
+        label: `Payslips · ${formatMonth(month)}`,
+        value: hasRows ? data.rows.length : 'Not generated',
+        small: hasRows,
+        sub: hasRows
+          ? `${data.totals.draft} draft · ${data.totals.processed} processed · ${data.totals.paid} paid${
+              locked ? ' · locked' : ''
+            }`
+          : `${data.activeEmployees} active employees`
+      },
+      {
+        label: 'Gross earnings',
+        value: hasRows ? formatCurrency(gross) : '—',
+        small: false,
+        sub: hasRows
+          ? `Basic ${formatCurrency(data.totals.basic)} · allowances ${formatCurrency(data.totals.allowances)} · bonus ${formatCurrency(data.totals.bonus)}`
+          : 'Generate payroll to see totals'
+      },
+      {
+        label: 'Deductions',
+        value: hasRows ? formatCurrency(data.totals.deductions) : '—',
+        small: false,
+        sub: hasRows
+          ? `PF ${formatCurrency(data.totals.pf)} · PT ${formatCurrency(data.totals.professional_tax)} · TDS ${formatCurrency(data.totals.tds)}`
+          : 'Generate payroll to see totals'
+      },
+      {
+        label: 'Net payable',
+        value: hasRows ? formatCurrency(data.totals.net) : '—',
+        small: false,
+        sub: hasRows
+          ? `${data.totals.paid} of ${data.rows.length} payslips marked paid`
+          : 'Generate payroll to see totals'
+      }
+    ];
+  }
+
+  const confirmConfig = {
+    lock: {
+      title: `Lock payroll · ${formatMonth(month)}`,
+      message: `Locking prevents new payslips, amount edits, status changes and deletions for ${formatMonth(month)}. Only an administrator can unlock it later.`,
+      confirmLabel: 'Lock payroll',
+      tone: 'primary'
+    },
+    unlock: {
+      title: `Unlock payroll · ${formatMonth(month)}`,
+      message: `Unlock ${formatMonth(month)} so payslips can be edited, generated or deleted again. The change is recorded in the audit log.`,
+      confirmLabel: 'Unlock payroll',
+      tone: 'primary'
+    },
+    'mark-paid': {
+      title: `Mark payslips paid · ${formatMonth(month)}`,
+      message: data
+        ? `Mark all ${data.totals.processed} processed payslip${data.totals.processed === 1 ? '' : 's'} for ${formatMonth(month)} as Paid with today's payment date? Draft payslips are left unchanged.`
+        : '',
+      confirmLabel: 'Mark paid',
+      tone: 'primary'
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Payroll"
+        subtitle="Generate monthly payslips with statutory deductions, lock the month, and mark payments."
+        actions={
+          <>
+            <MonthPicker month={month} onChange={setMonth} label="Payroll month" />
+            <button type="button" className="btn btn-secondary" onClick={exportCsv} disabled={!hasRows}>
+              <Download size={16} aria-hidden="true" /> Export CSV
+            </button>
+            {data && hasRows && !locked ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirmAction('lock')}
+                title="Freeze this month's payroll"
+              >
+                <Lock size={16} aria-hidden="true" /> Lock payroll
+              </button>
+            ) : null}
+            {data && hasRows && locked && user.role === 'admin' ? (
+              <button type="button" className="btn btn-secondary" onClick={() => setConfirmAction('unlock')}>
+                <LockOpen size={16} aria-hidden="true" /> Unlock payroll
+              </button>
+            ) : null}
+            {data && data.totals.processed > 0 && !locked ? (
+              <button type="button" className="btn btn-secondary" onClick={() => setConfirmAction('mark-paid')}>
+                <CheckCheck size={16} aria-hidden="true" /> Mark paid ({data.totals.processed})
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setGenerateOpen(true)}
+              disabled={locked}
+              title={locked ? 'Unlock the month before generating payslips' : undefined}
+            >
+              <Plus size={16} aria-hidden="true" /> Generate payroll
+            </button>
+          </>
+        }
+      />
+
+      {error && !data ? (
+        <ErrorBlock message={error} onRetry={() => setReloadKey((n) => n + 1)} />
+      ) : isFirstLoad ? (
+        <SkeletonTable rows={7} cols={7} label="Loading payroll" />
+      ) : data ? (
+        <>
+          <section className="overview-strip" aria-label="Payroll totals">
+            {metrics.map((metric) => (
+              <div key={metric.label} className="metric">
+                <div className="metric-label">{metric.label}</div>
+                <div className={`metric-value${metric.small ? ' small' : ''}`}>{metric.value}</div>
+                <div className="metric-sub">{metric.sub}</div>
+              </div>
+            ))}
+          </section>
+
+          {locked ? (
+            <Alert tone="info">
+              <span>
+                <strong>Payroll locked.</strong> {formatMonth(month)} is locked
+                {data.lock?.by ? ` by ${data.lock.by}` : ''}. Edits, new payslips and deletions are blocked until an
+                administrator unlocks it.
+              </span>
+            </Alert>
+          ) : null}
+
+          {!hasRows ? (
+            <div className="panel" style={{ marginTop: locked ? 12 : 0 }}>
+              <EmptyState
+                icon={<Wallet size={20} aria-hidden="true" />}
+                title={`Payroll for ${formatMonth(month)} has not been generated`}
+                text="Generate draft payslips for active employees with PF, ESI and professional tax defaults, then adjust amounts and mark them processed and paid."
+                action={
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setGenerateOpen(true)}
+                    disabled={locked}
+                  >
+                    <Plus size={14} aria-hidden="true" /> Generate payroll
+                  </button>
+                }
+              />
+            </div>
+          ) : (
+            <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th>Department</th>
+                    <th className="num">Basic</th>
+                    <th className="num">Allowances</th>
+                    <th className="num">Bonus</th>
+                    <th className="num">Deductions</th>
+                    <th className="num">Net pay</th>
+                    <th>Status</th>
+                    <th className="actions-col">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <div className="entity">
+                          <Avatar
+                            first={row.first_name}
+                            last={row.last_name}
+                            deptCode={row.department_code}
+                            photo={row.photo}
+                          />
+                          <div className="entity-text">
+                            <span className="entity-name-plain">
+                              {row.first_name} {row.last_name}
+                            </span>
+                            <span className="entity-meta">{row.employee_code}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td>{row.department_name || '—'}</td>
+                      <td className="num">{formatCurrency(row.basic_salary)}</td>
+                      <td className="num">{formatCurrency(row.allowances)}</td>
+                      <td className="num">{formatCurrency(row.bonus)}</td>
+                      <td className="num">{formatCurrency(row.deductions)}</td>
+                      <td className="num">
+                        <strong>{formatCurrency(row.net_pay)}</strong>
+                      </td>
+                      <td>
+                        <StatusBadge status={row.status} />
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon"
+                            onClick={() => setEditing(row)}
+                            aria-label={`Open payslip for ${row.first_name} ${row.last_name}`}
+                            title={row.status === 'Paid' ? 'View payslip' : 'Edit payslip'}
+                          >
+                            <Pencil size={16} aria-hidden="true" />
+                          </button>
+                          {row.status === 'Draft' && !locked ? (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon btn-ghost-danger"
+                              onClick={() => setDeleting(row)}
+                              aria-label={`Delete draft payslip for ${row.first_name} ${row.last_name}`}
+                              title="Delete draft"
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : null}
+
+      <Modal
+        open={generateOpen}
+        title={`Generate payroll · ${formatMonth(month)}`}
+        onClose={() => {
+          if (!generating) setGenerateOpen(false);
+        }}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setGenerateOpen(false)}
+              disabled={generating}
+            >
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={generate} disabled={generating}>
+              {generating ? 'Generating…' : 'Generate payslips'}
+            </button>
+          </>
+        }
+      >
+        <p className="confirm-text">
+          Draft payslips are created for every active employee who does not already have one for{' '}
+          {formatMonth(month)}. Existing payslips are left untouched.
+        </p>
+        <ul className="modal-list">
+          <li>Basic salary comes from the employee's monthly salary.</li>
+          <li>Allowances default to 10% of basic salary; bonus and arrears start at zero.</li>
+          <li>PF defaults to 12% of basic capped at ₹1,800, ESI to 0.75% when enabled and gross ≤ ₹21,000, and professional tax to ₹200 when gross ≥ ₹15,000, based on each employee's statutory settings.</li>
+          <li>Everything can be adjusted per payslip before marking it processed or paid.</li>
+        </ul>
+        {data ? (
+          <p className="field-hint">
+            {missing > 0
+              ? `${missing} active employee${missing === 1 ? '' : 's'} currently without a payslip for this month.`
+              : 'Every active employee already has a payslip for this month.'}
+          </p>
+        ) : null}
+      </Modal>
+
+      {editing ? (
+        <PayrollEditModal
+          key={editing.id}
+          row={editing}
+          monthLocked={locked}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            setReloadKey((n) => n + 1);
+          }}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmConfig[confirmAction]?.title || ''}
+        message={confirmConfig[confirmAction]?.message || ''}
+        confirmLabel={confirmConfig[confirmAction]?.confirmLabel || 'Confirm'}
+        tone={confirmConfig[confirmAction]?.tone || 'primary'}
+        busy={actionBusy}
+        onConfirm={runConfirmAction}
+        onClose={() => {
+          if (!actionBusy) setConfirmAction(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title="Delete draft payslip"
+        message={
+          deleting
+            ? `Delete the draft payslip for ${deleting.first_name} ${deleting.last_name} for ${formatMonth(month)}? It can be generated again later.`
+            : ''
+        }
+        confirmLabel="Delete payslip"
+        busy={busyDelete}
+        onConfirm={confirmDelete}
+        onClose={() => {
+          if (!busyDelete) setDeleting(null);
+        }}
+      />
+    </>
+  );
+}
+
+function PayrollEditModal({ row, monthLocked, onClose, onSaved }) {
+  const toast = useToast();
+  const lockedRow = row.status === 'Paid';
+  const readOnly = lockedRow || monthLocked;
+  const [values, setValues] = useState({
+    allowances: String(row.allowances),
+    bonus: String(row.bonus),
+    arrears: String(row.arrears),
+    pf: String(row.pf),
+    esi: String(row.esi),
+    professional_tax: String(row.professional_tax),
+    tds: String(row.tds),
+    other_deductions: String(row.other_deductions)
+  });
+  const [status, setStatus] = useState(row.status);
+  const [notes, setNotes] = useState(row.notes || '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const statusOptions = lockedRow
+    ? [row.status]
+    : row.status === 'Processed'
+      ? ['Processed', 'Paid']
+      : ['Draft', 'Processed', 'Paid'];
+
+  const num = (key) => Number(values[key] || 0) || 0;
+  const totalDeductions = num('pf') + num('esi') + num('professional_tax') + num('tds') + num('other_deductions');
+  const net = Math.round((Number(row.basic_salary) + num('allowances') + num('bonus') + num('arrears') - totalDeductions) * 100) / 100;
+
+  function update(field) {
+    return (event) => setValues((prev) => ({ ...prev, [field]: event.target.value }));
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/payroll/${row.id}`, {
+        method: 'PATCH',
+        body: {
+          allowances: num('allowances'),
+          bonus: num('bonus'),
+          arrears: num('arrears'),
+          pf: num('pf'),
+          esi: num('esi'),
+          professional_tax: num('professional_tax'),
+          tds: num('tds'),
+          other_deductions: num('other_deductions'),
+          status,
+          notes
+        }
+      });
+      toast.success('Payslip updated.');
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title={`${lockedRow ? 'Payslip' : 'Edit payslip'} · ${row.first_name} ${row.last_name}`}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      size="lg"
+      footer={
+        <>
+          {lockedRow ? (
+            <button type="button" className="btn btn-secondary" onClick={() => window.print()}>
+              <Printer size={16} aria-hidden="true" /> Print payslip
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+            Close
+          </button>
+          {!readOnly ? (
+            <button type="submit" form="payroll-edit-form" className="btn btn-primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Save payslip'}
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <form id="payroll-edit-form" className="modal-form payslip-print" onSubmit={save}>
+        {error ? <Alert>{error}</Alert> : null}
+        <div className="review-person">
+          <Avatar first={row.first_name} last={row.last_name} deptCode={row.department_code} photo={row.photo} />
+          <div>
+            <p className="list-item-title">
+              {row.first_name} {row.last_name}
+            </p>
+            <p className="list-item-meta">
+              {row.employee_code} · {row.department_name || '—'} · {formatMonth(row.month)}
+            </p>
+          </div>
+        </div>
+
+        {readOnly ? (
+          <Alert tone="info">
+            {lockedRow
+              ? 'Paid payslips are locked and cannot be edited.'
+              : `Payroll for ${formatMonth(row.month)} is locked. Unlock the month to change this payslip.`}
+          </Alert>
+        ) : null}
+
+        <div className="form-grid">
+          <Field label="Basic salary (₹)" htmlFor="slip-basic">
+            <input id="slip-basic" className="input" type="number" value={row.basic_salary} disabled />
+          </Field>
+          <Field label="Allowances (₹)" htmlFor="slip-allowances">
+            <input
+              id="slip-allowances"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.allowances}
+              onChange={update('allowances')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="Bonus (₹)" htmlFor="slip-bonus">
+            <input
+              id="slip-bonus"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.bonus}
+              onChange={update('bonus')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="Arrears (₹)" htmlFor="slip-arrears" hint="Carried-forward salary from earlier months.">
+            <input
+              id="slip-arrears"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.arrears}
+              onChange={update('arrears')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="Provident fund (₹)" htmlFor="slip-pf">
+            <input
+              id="slip-pf"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.pf}
+              onChange={update('pf')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="ESI (₹)" htmlFor="slip-esi">
+            <input
+              id="slip-esi"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.esi}
+              onChange={update('esi')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="Professional tax (₹)" htmlFor="slip-pt">
+            <input
+              id="slip-pt"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.professional_tax}
+              onChange={update('professional_tax')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="TDS (₹)" htmlFor="slip-tds">
+            <input
+              id="slip-tds"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.tds}
+              onChange={update('tds')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="Other deductions (₹)" htmlFor="slip-other">
+            <input
+              id="slip-other"
+              className="input"
+              type="number"
+              min="0"
+              step="1"
+              value={values.other_deductions}
+              onChange={update('other_deductions')}
+              disabled={readOnly}
+            />
+          </Field>
+          <Field label="Status" htmlFor="slip-status">
+            <select
+              id="slip-status"
+              className="input"
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+              disabled={readOnly}
+            >
+              {statusOptions.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="span-2">
+            <Field label="Notes" htmlFor="slip-notes">
+              <input
+                id="slip-notes"
+                className="input"
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                disabled={readOnly}
+                placeholder="Optional note shown on the payslip"
+              />
+            </Field>
+          </div>
+        </div>
+
+        <div className="net-preview">
+          <span>
+            Net pay
+            <span className="field-hint block">
+              Gross {formatCurrency(Number(row.basic_salary) + num('allowances') + num('bonus') + num('arrears'))} −
+              deductions {formatCurrency(totalDeductions)}
+            </span>
+          </span>
+          <strong>{formatCurrency(net)}</strong>
+        </div>
+        {!readOnly ? (
+          <p className="field-hint">Net pay is recalculated from basic, allowances, bonus, arrears and the deduction breakdown.</p>
+        ) : null}
+      </form>
+    </Modal>
+  );
+}
+
+function MyPayslips() {
+  const { employee } = useAuth();
+  const [items, setItems] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [viewing, setViewing] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    api('/payroll/mine')
+      .then((res) => {
+        if (active) setItems(res.items);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reloadKey]);
+
+  return (
+    <>
+      <PageHeader title="Payslips" subtitle="Your monthly salary slips, with statutory breakdown and payment status." />
+
+      {error && !items ? (
+        <ErrorBlock message={error} onRetry={() => setReloadKey((n) => n + 1)} />
+      ) : loading && !items ? (
+        <LoadingBlock label="Loading your payslips" />
+      ) : !items || items.length === 0 ? (
+        <div className="panel">
+          <EmptyState
+            icon={<Wallet size={20} aria-hidden="true" />}
+            title="No payslips yet"
+            text="Your payslips will appear here once HR generates payroll for the month."
+          />
+        </div>
+      ) : (
+        <div className={`table-wrap${loading ? ' is-loading' : ''}`}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th className="num">Basic salary</th>
+                <th className="num">Allowances</th>
+                <th className="num">Bonus</th>
+                <th className="num">Deductions</th>
+                <th className="num">Net pay</th>
+                <th>Status</th>
+                <th className="actions-col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((slip) => (
+                <tr key={slip.id}>
+                  <td>{formatMonth(slip.month)}</td>
+                  <td className="num">{formatCurrency(slip.basic_salary)}</td>
+                  <td className="num">{formatCurrency(slip.allowances)}</td>
+                  <td className="num">{formatCurrency(slip.bonus)}</td>
+                  <td className="num">{formatCurrency(slip.deductions)}</td>
+                  <td className="num">
+                    <strong>{formatCurrency(slip.net_pay)}</strong>
+                  </td>
+                  <td>
+                    <StatusBadge status={slip.status} />
+                  </td>
+                  <td>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setViewing(slip)}
+                      >
+                        View payslip
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {viewing ? (
+        <PayslipModal slip={viewing} employee={employee} onClose={() => setViewing(null)} />
+      ) : null}
+    </>
+  );
+}
+
+function PayslipModal({ slip, employee, onClose }) {
+  const totalEarnings = Number(slip.basic_salary) + Number(slip.allowances) + Number(slip.bonus) + Number(slip.arrears);
+  return (
+    <Modal
+      open
+      title={`Payslip · ${formatMonth(slip.month)}`}
+      onClose={onClose}
+      size="md"
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={() => window.print()}>
+            <Printer size={16} aria-hidden="true" /> Print payslip
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            Close
+          </button>
+        </>
+      }
+    >
+      <div className="slip payslip-print">
+        <div className="slip-head">
+          <div>
+            <p className="slip-company">Chakraborty Enterprise</p>
+            <p className="field-hint">Kolkata, West Bengal, India</p>
+          </div>
+          <StatusBadge status={slip.status} />
+        </div>
+
+        <dl className="dl">
+          <div>
+            <dt>Employee</dt>
+            <dd>
+              {employee?.first_name} {employee?.last_name}
+            </dd>
+          </div>
+          <div>
+            <dt>Employee code</dt>
+            <dd>{employee?.employee_code}</dd>
+          </div>
+          <div>
+            <dt>Designation</dt>
+            <dd>{employee?.designation}</dd>
+          </div>
+          <div>
+            <dt>Department</dt>
+            <dd>{employee?.department_name || '—'}</dd>
+          </div>
+        </dl>
+
+        <div className="slip-table">
+          <div className="slip-row slip-row-head">
+            <span>Earnings</span>
+            <span>Amount</span>
+          </div>
+          <div className="slip-row">
+            <span>Basic salary</span>
+            <span>{formatCurrency(slip.basic_salary)}</span>
+          </div>
+          <div className="slip-row">
+            <span>Allowances</span>
+            <span>{formatCurrency(slip.allowances)}</span>
+          </div>
+          <div className="slip-row">
+            <span>Bonus</span>
+            <span>{formatCurrency(slip.bonus)}</span>
+          </div>
+          {Number(slip.arrears) > 0 ? (
+            <div className="slip-row">
+              <span>Arrears</span>
+              <span>{formatCurrency(slip.arrears)}</span>
+            </div>
+          ) : null}
+          <div className="slip-row slip-row-sub">
+            <span>Gross earnings</span>
+            <span>{formatCurrency(totalEarnings)}</span>
+          </div>
+          <div className="slip-row slip-row-head">
+            <span>Deductions</span>
+            <span>Amount</span>
+          </div>
+          <div className="slip-row">
+            <span>Provident fund (PF)</span>
+            <span>{formatCurrency(slip.pf)}</span>
+          </div>
+          <div className="slip-row">
+            <span>ESI</span>
+            <span>{formatCurrency(slip.esi)}</span>
+          </div>
+          <div className="slip-row">
+            <span>Professional tax</span>
+            <span>{formatCurrency(slip.professional_tax)}</span>
+          </div>
+          <div className="slip-row">
+            <span>TDS</span>
+            <span>{formatCurrency(slip.tds)}</span>
+          </div>
+          <div className="slip-row">
+            <span>Other deductions</span>
+            <span>{formatCurrency(slip.other_deductions)}</span>
+          </div>
+          <div className="slip-row slip-row-sub">
+            <span>Total deductions</span>
+            <span>{formatCurrency(slip.deductions)}</span>
+          </div>
+          <div className="slip-row slip-row-total">
+            <span>Net pay</span>
+            <span>{formatCurrency(slip.net_pay)}</span>
+          </div>
+        </div>
+
+        {slip.payment_date ? <p className="field-hint">Paid on {formatDate(slip.payment_date)}.</p> : null}
+        {slip.processed_at ? (
+          <p className="field-hint">Processed on {formatDate(String(slip.processed_at).slice(0, 10))}.</p>
+        ) : null}
+        {slip.notes ? <p className="field-hint">Note: {slip.notes}</p> : null}
+      </div>
+    </Modal>
+  );
+}

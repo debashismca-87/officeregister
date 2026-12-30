@@ -1,0 +1,293 @@
+# Code review: fix list
+
+Reviewed 30 December 2026. This is a work list for the AI coder (or developer) fixing the portal.
+
+**State at review:** the client builds and `npm test` passes 118 of 118, but the app is not ready for real staff data.
+
+**Review coverage:** all server, client and test code was read, except most of `client/src/styles.css`. `docs/api-reference.md`, `docs/database.md` and `docs/ui-design.md` were not reviewed. `npm audit` was not run.
+
+**Evidence labels**
+
+- **Reproduced:** seen happening on a scratch database or in a browser.
+- **From code:** found by reading; confirm it before fixing.
+
+Line numbers are from the review date and will move as you edit.
+
+## Instructions for the AI coder
+
+1. **Protect the data first.** Run `npm run backup`. Never run `npm run seed` against `server/data/officeregister.db`: it wipes every table. For manual testing, set `DB_PATH` to a scratch file and `PORT` to a spare port.
+2. **Ask the owner before running `git init`.** The folder is not a Git repository, so there is currently no way to roll back.
+3. **Work in the phase order below**, one item at a time. For each item, add a test that fails before the fix and passes after it.
+4. **Do not guess on items marked OWNER DECISION.** Ask, and leave that item until answered. The questions are collected at the end.
+5. **Keep existing data working.** Make schema changes through the startup migrations in `server/db.mjs` (`ensureColumn`), and test them on a copy of an existing database.
+6. **After each phase**, run `npm run build` and `npm test`, and update the docs that describe changed behaviour, mainly `docs/business-rules.md`.
+7. Do not weaken or delete an existing check to make the suite pass. If a rule changed on purpose, update the check and say so.
+
+## Phase 1: critical
+
+### 1.1 Employee list cannot leave page 1
+
+- **Evidence:** Reproduced in a browser. Clicking Next changes the URL to `?page=2`, then immediately back to `?page=1`.
+- **Where:** `client/src/pages/Employees.jsx:96`
+- **Cause:** the effect that syncs the URL to `data.page` also runs when `searchParams` changes. At that moment `data` is still the old page, so it undoes the click.
+- **Fix:** correct the URL only when a new response arrives, for example by depending on `data` alone and using the functional form of `setSearchParams`. Keep the useful case: if the requested page is beyond the last page, the URL should move to the page the server returned.
+- **Done when:** Next and Previous work, refreshing on `?page=2` stays there, `?page=99` moves to the last page, and changing a filter returns to page 1.
+
+### 1.2 Admin login can be forged when `JWT_SECRET` is not set
+
+- **Evidence:** Reproduced. A token signed with the default secret opened `/api/users`.
+- **Where:** `server/auth.mjs:5`
+- **Fix:** remove the usable fallback. The API server must refuse to start without `JWT_SECRET`, with a clear message. Have `scripts/dev.mjs` and the test runner pass their own development value.
+- **Watch out:** `server/seed.mjs` imports `auth.mjs`, so a check that throws on import would also break `npm run seed`. Check at server start instead.
+- **Done when:** `npm start` without the variable exits with an explanation, `npm run dev`, `npm test` and `npm run seed` still work, and a token signed with the old default secret gets 401.
+
+### 1.3 Demo passwords are public and demo accounts are created automatically
+
+- **Evidence:** From code.
+- **Where:** `client/src/pages/Login.jsx` (`DEMO_ACCOUNTS`), `server/index.mjs:23`
+- **Problem:** the login page always lists the admin, HR and employee demo passwords. An empty database is always filled with those accounts, including on a production start.
+- **Fix:** show the demo panel only in development builds (`import.meta.env.DEV`). Seed demo data only when explicitly enabled. Add a safe way to create the first admin on an empty production database.
+- **Done when:** the production bundle contains no demo passwords, and a production start on an empty database creates no known-password accounts.
+
+### 1.4 One leave request can freeze the server
+
+- **Evidence:** Reproduced. An employee's Unpaid request from 2030-01-01 to 9999-12-31 was accepted and blocked the server for about 32 seconds.
+- **Where:** `server/routes/leaves.mjs:121`, `dateRange` in `server/util.mjs:73`
+- **Fix:** reject an over-long range with 400 **before** counting its days. Suggested limit: 366 calendar days. Also reject implausible years.
+- **Done when:** that request returns 400 immediately and normal requests are unaffected.
+
+### 1.5 Deleting an employee destroys paid and locked payroll
+
+- **Evidence:** Reproduced. A Paid payslip in a locked month disappeared.
+- **Where:** `server/routes/employees.mjs:499`; `ON DELETE CASCADE` on `payroll` in `server/db.mjs`
+- **Fix:** return 409 when the employee has any Processed or Paid payslip, or any payslip in a locked month. Tell the admin to mark them Resigned instead. Update the delete dialog text in `Employees.jsx` and `EmployeeDetail.jsx`.
+- **Done when:** such a delete returns 409 and removes nothing, while an employee created by mistake with no payroll history can still be deleted.
+
+### 1.6 An admin can delete their own login through the employee record
+
+- **Evidence:** Reproduced. Deleting the employee linked to the signed-in admin also deleted that admin's account.
+- **Where:** `server/routes/employees.mjs:506`
+- **Problem:** this bypasses the "You cannot delete your own account" rule in `users.mjs`.
+- **Fix:** return 400 when the employee is linked to the caller's own account.
+- **Done when:** the request is refused and the admin can still sign in.
+
+## Phase 2: access control
+
+### 2.1 HR can approve their own leave and change their own pay
+
+- **Evidence:** Reproduced. HR approved their own leave, then gave themselves a 500,000 bonus and marked it Paid.
+- **Where:** `server/routes/leaves.mjs:182`, `server/routes/payroll.mjs:189` and `:250`, `server/routes/employees.mjs:387`
+- **Fix:** block a user from reviewing their own leave, editing their own payslip, or changing their own salary and statutory flags. Bulk mark-paid needs a matching rule. Hide or disable these actions in the UI too.
+- **OWNER DECISION (Q1):** whether admins are also blocked, and who approves when there is only one admin.
+
+### 2.2 HR can change an admin's login email
+
+- **Evidence:** Reproduced when the admin account is linked to an employee record.
+- **Where:** `server/routes/employees.mjs:401` and `:446`
+- **Fix:** if the linked user is an admin, only an admin may change that email.
+- **Done when:** HR gets 403 and the admin's login email is unchanged.
+
+### 2.3 Resigned employees can still sign in
+
+- **Evidence:** Reproduced. Both the old session and a fresh login worked.
+- **Where:** `server/routes/employees.mjs:387`, `server/auth.mjs:40`, `server/routes/auth.mjs:31`
+- **OWNER DECISION (Q2):** when access should end, and whether former staff keep read-only payslip access.
+- **Suggested default:** end access after the exit date, or immediately if none is set. Check this at login and on each request, because an exit date can be in the future.
+
+### 2.4 Old sessions survive a password change or reset
+
+- **Evidence:** Reproduced for a password change. From code for an admin reset, which has no session invalidation either. The Portal users screen wrongly says a reset signs the user out.
+- **Where:** `server/auth.mjs:21` and `:40`, `server/routes/auth.mjs:83`, `server/routes/users.mjs:95`
+- **Fix:** add a `token_version` column to `users`, include it in the JWT, compare it on each request, and increase it on every password change or reset. Return a fresh token from change-password so the current user stays signed in, and store it in the client.
+- **Done when:** every older token gets 401 after a change or reset, and the person changing their password stays signed in.
+
+### 2.5 Forced password change is not enforced by the API
+
+- **Evidence:** Reproduced. A temporary-password user could call `/api/payroll/mine`. The docs list this as a known limitation.
+- **Fix:** while `must_change_password` is set, return 403 for everything except `/auth/me` and `/auth/change-password`. Make sure the notification bell handles that 403 quietly.
+
+### 2.6 Smaller security improvements
+
+All from code:
+
+- The password minimum is 6 characters. Raise it to at least 10 for new passwords, on both server and client.
+- Login limiting is per IP and email only, so one address can try many accounts. Add a per-IP limit. If a reverse proxy is used, configure Express `trust proxy` for that proxy only.
+- `express.json` accepts 10 MB before authentication. Use a small default limit, and allow large bodies only on upload and import routes, after authentication.
+- There is no Content-Security-Policy header. Add one that allows `data:` images for profile photos.
+- CSV exports do not neutralise cells starting with `=`, `+`, `-` or `@`. Escape text cells in `downloadCsv` (`client/src/format.js:303`), but keep negative numbers numeric.
+
+## Phase 3: payroll
+
+Get the owner's answers before changing calculations. Confirm statutory rules with their accountant.
+
+### 3.1 No proration for joining or leaving mid-month
+
+- **Evidence:** Reproduced. Someone who joined on the 28th with a 31,000 salary received the full month.
+- **Where:** `server/routes/payroll.mjs:116`
+- **OWNER DECISION (Q3):** calendar days, working days or a fixed 30 days, and how to round.
+
+### 3.2 Unpaid leave and absence do not reduce pay
+
+- **Evidence:** Reproduced for 2 approved Unpaid days: net pay was still 32,100. From code for Absent days, which payroll generation never reads.
+- **OWNER DECISION (Q4):** whether Absent, unpaid half days and unmarked days are deducted.
+- **Fix:** show unpaid days and the deduction as their own payslip fields, so staff can see how pay was calculated.
+
+### 3.3 Resigned employees get no final payslip
+
+- **Evidence:** Reproduced for someone marked Resigned before that month's payroll was generated.
+- **Where:** `server/routes/payroll.mjs:125`
+- **Fix:** include employees whose `exit_date` falls in or after the payroll month, prorated by 3.1. Require an exit date when marking someone Resigned.
+- **Also check:** the "active employees" and "missing payslips" counts on the Payroll page must use the same rule.
+
+### 3.4 Statutory amounts need checking
+
+- **Evidence:** the calculations are from code; whether they are legally correct was not checked.
+- **Where:** `statutoryDefaults` in `server/routes/payroll.mjs:35`
+- **OWNER DECISION (Q5):**
+  - Professional tax is a flat 200 from 15,000 gross. The reviewer believes West Bengal uses slabs, so get the current table.
+  - ESI is rounded to the nearest rupee, and eligibility is judged on gross including bonus. Confirm both.
+  - Editing allowances or bonus does not recalculate ESI or professional tax. Confirm whether it should.
+- **Fix:** keep rates and slabs in one configuration with effective dates, so past months are not recalculated with new rates.
+
+### 3.5 CSV import silently turns PF and professional tax off
+
+- **Evidence:** Reproduced. `pf_enabled: TRUE` and `pt_enabled: yes` were both stored as 0. From code, a blank cell also becomes 0.
+- **Where:** `toFlag` in `server/routes/employees.mjs:30`
+- **Fix:** ignore case and spaces; accept true/false, yes/no and 1/0; treat blank as the default; report anything else as a row error.
+- **Done when:** tests cover `TRUE`, `yes`, `no`, blank and an invalid value.
+
+### 3.6 Employees can see Draft payslips
+
+- **Evidence:** Reproduced. The docs describe this as intended.
+- **OWNER DECISION (Q6):** whether to hide drafts until they are Processed. If so, change both `/payroll/mine` and the employee dashboard.
+
+## Phase 4: leave, attendance and other bugs
+
+### 4.1 Staff on an approved half day cannot check in
+
+- **Evidence:** Reproduced. The API returns "You are on approved leave today" while the page still shows a Check in button.
+- **Where:** `server/routes/attendance.mjs:130` and `:147`
+- **Fix:** let half-day leave through the leave check, **and** keep the `Half Day` status at check-in. The current upsert would change it to `Present`.
+- **Done when:** check-in and check-out both work and the day stays `Half Day`.
+
+### 4.2 Approved leave cannot be cancelled
+
+- **Evidence:** From code; the existing suite asserts the 409 for an employee.
+- **Where:** `server/routes/leaves.mjs:285`
+- **OWNER DECISION (Q7):** who may cancel approved leave, and up to when.
+- **Fix:** in one transaction, cancel the request, restore the balance and remove only attendance rows created by that approval. Audit it and notify the employee. Do not delete rows edited since then; linking attendance rows to the leave request makes this safe. Consider months whose payroll is already Paid.
+
+### 4.3 Year-end leave is charged entirely to the starting year
+
+- **Evidence:** Reproduced. 27 December 2027 to 5 January 2028 used 8 days from 2027 and none from 2028. The docs describe this as the current rule.
+- **Where:** `server/leave-utils.mjs`, `server/routes/leaves.mjs:142` and `:200`
+- **OWNER DECISION (Q8):** split by calendar year (suggested) or keep the rule.
+- **Fix if split:** check both years' balances when applying and approving, and use the same rule in the Leave report.
+
+### 4.4 New notifications look about 5.5 hours old
+
+- **Evidence:** Reproduced in the stored data: 12:02 was stored when local time was 17:32.
+- **Where:** `server/notify.mjs:5`; the client reads the value as local time in `client/src/format.js:119`
+- **Cause:** SQLite's `datetime('now')` default is UTC, while `nowStamp()` is local.
+- **Fix:** use one convention everywhere. The smallest change is to pass `nowStamp()` explicitly on every insert that shows a timestamp: notifications, leave requests and documents.
+- **Watch out:** existing rows are mixed, because seeded stamps are local. Do not shift all old rows blindly.
+
+### 4.5 Bad input causes 500 errors
+
+- **Evidence:** Reproduced for both cases.
+- **Payslip status:** `server/routes/payroll.mjs:284` uses `in`, so `"constructor"` passes validation. Use `Object.hasOwn`.
+- **Holiday import:** `server/routes/holidays.mjs:73` crashes on a `null` row. Validate it as the employee import does.
+- **Done when:** the status returns 400 and the bad row is reported as a row error.
+
+### 4.6 A failed month load shows the wrong month's figures
+
+- **Evidence:** From code.
+- **Where:** `client/src/pages/Payroll.jsx`; the same pattern is in both views in `client/src/pages/Attendance.jsx`
+- **Problem:** errors appear only when there is no data yet. If the next month fails to load, the old figures stay under the new month's name, and Mark paid would act on the new month.
+- **Fix:** show the error and hide or clear data that does not match the selected month. Disable month actions until they match.
+
+### 4.7 Department changes are not audited
+
+- **Evidence:** From code. The README says they are, `docs/business-rules.md` says they are not, and the Activity filter offers Department.
+- **Where:** `server/routes/departments.mjs`
+- **Fix:** call `logAudit` on create, update and delete, then correct the docs.
+
+### 4.8 Smaller issues
+
+All from code:
+
+- `/attendance/mark` accepts future dates, dates before joining, and a check-out earlier than check-in.
+- Approving leave erases existing check-in and check-out times for those days. Warn first or keep them.
+- Leave can still be approved after the employee has resigned.
+- Adding or deleting a holiday does not update leave already approved across that date.
+- Reporting managers can form a loop (A reports to B, B reports to A).
+- Renaming an employee does not rename the linked portal user.
+- The dashboard lists everyone as "Not marked" on weekends and holidays.
+- Employee, leave, onboarding and payroll lists include full base64 photos in every row. Serve photos separately or use thumbnails.
+- `nextEmployeeCode` can reuse the code of a deleted employee.
+- Error toasts can be hidden behind an open confirmation dialog. Show the error inside the dialog.
+- A brief network or server failure in `loadMe` (`client/src/auth.jsx:11`) signs the user out on screen. Only a 401 should.
+- The Activity entity filter searches only the latest 250 rows. Use the API's `entityType` parameter.
+- Employee import shows two success messages.
+
+## Phase 5: tests and maintenance
+
+### 5.1 The test suite depends on today's date
+
+- **Evidence:** Reproduced by simulating other dates.
+
+| Simulated date | Result | Likely cause |
+|---|---|---|
+| 12 Jan 2027 | Passed | |
+| 18 Jan 2027 | Failed, run aborted | Fixed test leave dates overlap a seeded request for the same employee |
+| 1 Mar 2027 | 1 failure | Expects over 100 attendance rows on the first of a month |
+| 16 Feb 2028 | 2 failures | Holidays are seeded only for the current and next year; the seeded leave count varies by date |
+
+- **Fix:** run the test server and test script with one fixed clock, or derive all test dates from the current date.
+- **Done when:** the suite passes on all four dates, plus a weekend and 1 January.
+
+### 5.2 Add browser tests
+
+There are none, which is why 1.1 was missed. Cover sign-in, employee paging, applying for and approving leave, check-in, and the payroll flow. Run them in CI.
+
+### 5.3 Protect against accidental data loss
+
+- `npm run seed` wipes the database without asking. Require an explicit flag, and refuse or back up first when data exists.
+- Schedule `npm run backup`, keep copies off the machine, and test a restore.
+
+### 5.4 Version control and requirements
+
+- Once the owner agrees, create a Git repository. The CI workflow cannot run without one. Confirm that databases and backups stay ignored.
+- State the supported Node version in `package.json` under `engines`. Check the documented 22.5 minimum, because early 22.x releases may need a flag for `node:sqlite`.
+- Run `npm audit` and review the results.
+
+## Decisions needed from the owner
+
+| No. | Question | Suggested answer |
+|---|---|---|
+| Q1 | Who approves leave and pay changes for HR and admins? | Never yourself; another admin or HR user must do it |
+| Q2 | When does a resigned person lose access? | After the exit date |
+| Q3 | How is a part month's salary calculated? | Follow the company's existing written policy |
+| Q4 | Which days reduce pay? | Approved Unpaid leave; decide Absent and unmarked days explicitly |
+| Q5 | What are the correct professional tax and ESI rules? | Ask the accountant |
+| Q6 | Should staff see Draft payslips? | No, only Processed and Paid |
+| Q7 | Who can cancel approved leave? | HR or admin, before the leave starts |
+| Q8 | Should year-end leave be split between years? | Yes |
+
+## What to keep
+
+- Parameterised SQL and the whitelisted sort columns.
+- Salted scrypt password hashing.
+- Reloading the user's role and active status on every request.
+- Ownership checks on employee data.
+- Transactions around multi-step writes.
+
+## Final check before real use
+
+- [ ] Every Phase 1 and Phase 2 item is done and tested.
+- [ ] The owner has answered Q1 to Q8, and payroll results match hand-calculated examples.
+- [ ] `npm run build`, `npm test` and the browser tests pass.
+- [ ] Migrations were tested on a copy of the existing database.
+- [ ] `JWT_SECRET` is set, demo accounts are gone and HTTPS is on.
+- [ ] A backup has been restored successfully.
+- [ ] The docs match the new behaviour.

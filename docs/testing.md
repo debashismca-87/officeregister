@@ -1,0 +1,160 @@
+# Testing & CI
+
+## Automated API integration suite
+
+**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 144 · **Runtime:** a few seconds.
+
+### How it works
+
+1. Deletes any previous `server/data/test-officeregister.db` (`-wal`/`-shm` too).
+2. Spawns `server/index.mjs` as a child process with:
+   - `PORT=4999`
+   - `DB_PATH=server/data/test-officeregister.db`
+   - `JWT_SECRET=<integration test value>` (required by the server; also ensures tokens signed with any other secret are rejected)
+   - `SEED_DEMO_DATA=1`
+   - stdout/stderr inherited (errors print on failure).
+3. Waits (up to ~15 s) for `GET /api/health`.
+4. Because the temporary database is empty and seeding is enabled for this child, the server seeds it on startup.
+5. Runs sequential HTTP checks with `fetch` against `http://localhost:4999/api` using small helpers:
+   - `call(method, uri, { token, body, headers, timeoutMs })` → `{ status, data, headers }` (`timeoutMs` aborts the request via `AbortSignal.timeout` and is used to assert the leave-range check answers promptly)
+   - `check(name, condition, extra)` → logs `PASS`/`FAIL`, counts failures.
+   - Some checks spawn short-lived helper processes (server without `JWT_SECRET`, `server/seed-cli.mjs`, `scripts/create-admin.mjs`, a production-start server on an empty DB) and inspect exit codes/output.
+6. In `finally`: kills the child process, deletes the temporary database files, and exits with code `0` only if every check passed.
+
+Your real database (`server/data/officeregister.db`) is **never touched** by the test run.
+
+### Coverage
+
+| Group | What is checked (examples) |
+|---|---|
+| Health & headers | health JSON, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
+| Auth | admin/HR/employee logins, bad password 401, seeded users don't need password change, **rate limit 429** after 10 failures (isolated email), `/auth/me` shape |
+| Holidays | seeded holidays (national days), create, duplicate 409, update, delete, CSV import (1 created / 2 errors), employee forbidden |
+| Dashboard | manager payload: 12-month headcount & payroll trends, attendance rate number, exceptions array + counts, active count; employee payload has personal data + onboarding fields |
+| Departments | list, delete blocked while employees exist (409) |
+| Employees | pagination (10/page, totals, page 2 differs), name sort asc, salary sort desc, employee 403 blocks, self-read only, create with manager/dates/flags/login/onboarding, own-manager rejected, update, photo self/other/invalid/remove + `/auth/me` photo, CSV import counts + error rows + onboarding created, HR cannot delete, admin delete cascades onboarding (404 after) |
+| Onboarding | seeded records (Nisha In progress, Manas Completed), list forbidden for employees, task completion completes record, reopening returns to In progress, employee can tick own Employee task but not HR task, employee cannot view others, `/onboarding/mine`, target date + notes update |
+| Documents | upload (metadata), list, own download content + Content-Disposition, other employee 403, MIME whitelist 400, delete |
+| Attendance | month list enriched with `late`/`overtime_minutes`, employee self-scope, summary late/OT fields, today, check-in/late field, double check-in 409, check-out, mark computes late + 40 min overtime, status validation |
+| Leave | seeded count and Comp Off presence, balances include Comp Off (null entitlement), holiday-aware counting (2 days for Mon–Wed spanning Republic Day), half-day on holiday rejected, half-day 0.5 days, approval marks `Half Day` attendance, Comp Off apply/cancel, approval marks working days only (skips holiday date), overlap 409, employee cannot review, cannot cancel approved, HR applies on behalf + cancels, notifications created, mark read / read all |
+| Payroll | empty current month, lock → generate 409, HR unlock 403, admin unlock, generate for all active, idempotent second run, statutory defaults (Priya: PF 1800 capped, PT 200, net 99200), Contract employee PF 0, edit breakdown + Processed (bonus/arrears/tds), bulk mark-paid, paid row lock, backwards status 409, delete paid 409, delete draft, employee payslips include breakdown, employee notified |
+| Users | list admin, HR 403, create sets must-change, deactivate, password reset sets must-change, delete, change-password clears must-change |
+| Audit | records created employee / generated payroll / approved leave / locked payroll / uploaded document; entity filter; employee 403 |
+| Secrets & startup (review 1.2, 1.3) | server refuses to start without `JWT_SECRET` (exit code + message); seed CLI still runs without the secret; forged token signed with old default secret gets 401; production bundle scan contains no demo credentials; production start on empty DB creates no known-password accounts; `create-admin` creates first admin (without secret), generated admin signs in as active admin, second admin without `--force` refused |
+| Leave input limits (review 1.4) | >366 calendar day range rejected 400; implausible year (2099) rejected 400; 2030-01-01 → 9999-12-31 rejected 400 within 4 s (does not freeze the server) |
+| Delete guards (review 1.5, 1.6) | employee with Paid payslip → delete 409 and nothing removed; Processed payslip → 409; payslip in locked month → 409; draft-only employee deletable once unlocked; mistake hire with no payroll history deletable; admin cannot delete own account via employee record (400) and can still use/sign in to the account; employee record intact |
+| Misc | unknown `/api` route returns 404 JSON |
+
+### Adding a check
+
+```js
+// inside the try block of tests/api.test.mjs
+const res = await call('POST', '/holidays', { token: hr, body: { date: '2027-04-14', name: 'Bengali New Year', type: 'Company Holiday' } });
+check('create holiday', res.status === 201 && res.data.holiday.date === '2027-04-14', JSON.stringify(res.data));
+```
+
+Rules of thumb:
+- Keep tests order-dependence in mind: the suite is sequential and stateful against a freshly seeded temp DB. Use unique emails/dates (e.g., 2027 dates) for records you create.
+- Do not use emails that appear in seed data for negative rate-limit tests — the suite uses `ratelimit@test.in` so real accounts are unaffected.
+- Assert exact counts only when deterministic (seeded counts: 20 employees, 6 departments, 14 leaves before mutations, 19 active).
+
+## CI workflow
+
+`.github/workflows/ci.yml` — triggers on pushes to `main` and on pull requests:
+
+1. `actions/checkout@v4`
+2. `actions/setup-node@v4` with Node **22** and npm cache
+3. `npm ci`
+4. `npm run build` (Vite production build — catches client import/JSX errors)
+5. `npm test` (144 API checks)
+
+No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
+
+## UI regression tests (agent-browser)
+
+**Location:** `tests/ui/` · **Run:** `npm run test:ui` (after `npm run build`).
+
+These drive the built client in a real browser via the `agent-browser` CLI. They are regression tests for the Phase 1 review fixes that the API suite cannot see:
+
+| Test file | Covers | Checks |
+|---|---|---|
+| `tests/ui/employees-paging.test.mjs` | Item 1.1 — employee list paging: Next moves to page 2 and stays there in URL/UI; refresh on `?page=2` stays; Previous returns; `?page=99` clamps to last page and URL is corrected; changing a filter resets to page 1 | 12 |
+| `tests/ui/login-page.test.mjs` | Item 1.3 — production login page renders the form, hides the demo accounts panel, mentions no demo credentials | 3 |
+| `tests/ui/delete-dialog.test.mjs` | Item 1.5 (UI copy) — delete-employee confirmation warns that processed/paid or locked payroll blocks deletion and says to mark the employee Resigned; cancel closes without deleting | 4 |
+
+How they work (`tests/ui/helpers.mjs`):
+
+- Each test starts the built server (`node server/index.mjs`) on its own scratch port (4981/4983/4984) with a temporary database (`server/data/test-ui-*.db`), a test `JWT_SECRET` and `SEED_DEMO_DATA=1`; the scratch DB is deleted afterwards.
+- The browser runs in a private `AGENT_BROWSER_SESSION` per test and is closed at the end.
+- Action commands spawn with ignored stdio (the launched browser inherits pipe handles otherwise); `eval` uses captured output and JSON parsing. A small `waitFor(expression)` poll helper avoids fixed sleeps for state assertions.
+- If `agent-browser` is not installed the scripts print `SKIP …` and exit 0, so they remain optional locally. On Windows the helper resolves the installed binary under `%APPDATA%\npm\node_modules\agent-browser\bin\`.
+- The UI tests are **not yet part of `.github/workflows/ci.yml`** — wiring browser tests into CI is review item 5.2 (Phase 5).
+- Prerequisite for UI tests: run `npm run build` first so `client/dist` matches the code under test.
+
+## Design check (development aid)
+
+During development the bundled design checker was run against the project:
+
+```powershell
+node "<design-skill-dir>/scripts/check.mjs" "D:\officeregister"
+```
+
+Result at delivery: **0 FAIL, 5 WARN** (the script measures CSS hex contrast and heuristics; it does not read JSX, so JSX styling is not measured).
+
+The 5 warnings are expected and documented:
+
+- 4 contrast warnings for `.brand-sub`, `.sidebar-user-role`, `.login-demo h2`, `.demo-account .who span` — the checker compares `--sidebar-muted` (#8da297) against the **page background** (#f2f5f2). In the real UI these sit on the dark sidebar (`#12211a`), where contrast is ≈ 6.1:1.
+- 1 “pill radius” warning for `.spinner | .badge::before | .avatar | .notif-dot` — intentional circles (spinner ring, status dot, round avatars/notification dots), not pill-shaped buttons.
+
+Two contrast FAILs found earlier were fixed: `--muted` was darkened from `#67746d` to `#5b6760` (now ≥ 5.0:1 on all surfaces), and the unmarked-cell / empty-state icon colors were updated.
+
+## Backup verification
+
+`npm run backup` was run during verification: the script produced `server/data/backups/officeregister-<timestamp>.db` (~220 KB) via `VACUUM INTO`, and the file was removed after confirming. `server/data/backups/` is gitignored.
+
+## Manual QA checklist
+
+Use `npm run seed` before a manual pass to get consistent demo data. Reseed again afterwards if needed.
+
+### Admin / HR
+
+- [ ] Login page: each demo **Use** fills fields; bad password shows an error; empty fields blocked by native validation.
+- [ ] Dashboard: metrics, department bars, 7-day trend, 12-month headcount & payroll charts, pending list, exceptions list/counts (today: 0 not marked, 0 absent, 2 late, 1 on leave on the seeded date), recent joiners.
+- [ ] Employees: typing in search updates the URL (`q=`) and table after ~200 ms; department/status filters; click a header to sort, click again to reverse (`aria-sort` on `th`); pagination "Page 1 of 2" → Next; refresh keeps filters; Clear filters resets.
+- [ ] Import CSV: download template; upload a CSV with valid + invalid rows; results show created/skipped and row errors; imported employees get onboarding records.
+- [ ] Add employee: sections render; reporting manager excludes self; PF/ESI/PT checkboxes; create a login and confirm a **Temporary password** badge appears on the new employee and for the user in Portal users.
+- [ ] Employee detail: photo add/change/remove; documents upload/download/delete; onboarding progress + link; leave history; resignation shows exit fields in the form and detail.
+- [ ] Onboarding: tabs with counts; open a checklist; tick tasks → progress changes; completing the last task shows Completed + toast; unticking returns to In progress; target date/notes save.
+- [ ] Holidays: add/edit/delete; duplicate date 409 error in modal; CSV import template/result; year filter.
+- [ ] Departments: add/edit; delete disabled with count; admin delete blocked via API on populated department.
+- [ ] Attendance: month navigation; today column highlighted; weekend shading; future cells disabled; cell modal saves/corrects/clears; tooltip shows late/OT when applicable.
+- [ ] Leave: status tabs + counts; `?status=Pending` opens that tab; review modal approve (attendance becomes Leave/Half Day on working days; employee notified) and reject; on-behalf modal has Employee select; team calendar shows chips, holidays, today ring, legend.
+- [ ] Payroll: empty state → Generate modal → generated table with statutory defaults (Ishita/any employee: PF 1800, PT 200; Contract employee PF 0, PT 200); edit modal live net; status Processed; Mark paid (N) confirm; locked state shows banner and disables actions; admin unlock; Export CSV downloads; paid row opens read-only with Print.
+- [ ] Reports: all 5 tabs render; Attendance shows Late/Overtime/Attendance %; Payroll shows cost by department + register totals; Activity shows entries and entity filter; Export CSV works on each.
+- [ ] Portal users: add (must-change set), edit/deactivate, reset password sets Temp password badge, self-guard disables own role/active.
+- [ ] Notifications: bell opens panel; mark one read decreases badge; mark all read clears it; clicking a notification with a link navigates.
+
+### Employee (Priya / Nisha / Rahul)
+
+- [ ] Dashboard: Today panel check-in (fills time; if after 09:45 shows Late arrival; live "Working today" timer appears once checked in), check-out, complete message; leave balances (Comp Off/Unpaid uncapped notes); Nisha: onboarding checklist with only Employee tasks enabled; attendance counts; latest payslip; recent leave.
+- [ ] Check-in/out rules: double check-in 409 toast; check-out before check-in blocked; leave-today shows leave banner and blocks check-in.
+- [ ] My attendance: month navigation; summary incl. Late days and Overtime; daily records with Flags (Late/OT).
+- [ ] Leave: apply modal type select shows availability; holiday-aware day count; half-day checkbox locks end date and shows 0.5 day note; overlap/balance errors inline; cancel pending request; reviewed note visible.
+- [ ] Payslips: table + modal breakdown; Print payslip calls print dialog (print preview shows only the payslip).
+- [ ] Profile: photo upload/remove; change password success clears temporary-password warning; banner + redirect gate on first login with a temp password.
+
+### Responsive / accessibility / print
+
+- [ ] At 390 px width: no horizontal page scroll; hamburger opens the drawer (slides over ~200 ms), backdrop/Esc closes; tables scroll inside their cards; forms single column with ≥ 16px inputs; calendar cells shrink; toast full-width.
+- [ ] Keyboard: Tab reaches all controls with a visible accent focus ring; skip link at top ("Skip to main content"); dialogs trap focus natively, Escape closes, focus returns to trigger; command palette opens with Ctrl+K, arrows move, Enter navigates, Esc closes.
+- [ ] Reduced motion: with OS "reduce motion", transitions/animations are effectively disabled.
+- [ ] Print: payslip print preview shows only payslip content at full width, no app chrome, no modal buttons.
+- [ ] Browser console: no errors/warnings during the walkthrough (verified in a real browser at 1440×900 and 390×844 during development).
+
+## Known limitations of this test setup
+
+- Three browser regression tests cover the Phase 1 UI fixes (paging, production login page, delete dialog) via `agent-browser`, but they are not yet run in CI — review item 5.2 will add browser tests to CI. Other UI flows remain covered by the manual checklist above.
+- The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
+- Login rate limiting is in-memory per process — restarting the server resets counters (intentional for a single-instance SME deployment).
+- Native date inputs in browser automation often need direct value dispatch; this affects automation tooling, not real users.
+- The design check script does not parse JSX; contrast checks cover `styles.css` only.

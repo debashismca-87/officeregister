@@ -1,0 +1,11 @@
+.git
+.github
+.claude
+.env
+*.log
+node_modules
+client/dist
+server/data
+tests
+docs
+deploy

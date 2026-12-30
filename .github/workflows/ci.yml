@@ -34,3 +34,34 @@ jobs:
 
       - name: Run browser tests
         run: npm run test:ui
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t portal .
+
+      - name: Start it, stop it, and check that the data stays
+        run: |
+          start() {
+            docker run -d --name portal -v portal-data:/data -e JWT_SECRET="$(openssl rand -hex 48)" portal
+            for i in $(seq 40); do
+              [ "$(docker inspect -f '{{.State.Health.Status}}' portal)" = healthy ] && return
+              sleep 2
+            done
+            docker logs portal
+            exit 1
+          }
+          start
+          docker exec portal npm run create-admin -- --email owner@example.com --name Owner > /dev/null
+          docker exec portal npm run backup
+          docker exec portal node -e "if (new Date().getTimezoneOffset() !== -330) process.exit(1)"
+          docker stop portal
+          [ "$(docker inspect -f '{{.State.ExitCode}}' portal)" = 0 ]
+          docker rm portal
+          start
+          if docker exec portal npm run create-admin -- --email two@example.com; then
+            echo "The owner account was lost"; exit 1
+          fi

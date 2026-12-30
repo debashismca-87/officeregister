@@ -156,7 +156,7 @@ The script refuses a damaged file, and refuses while the portal is running on th
 
 ## Going live
 
-[Deploy to a cloud server](./deploy.md) has every step: server, HTTPS, automatic start, moving your data, backups and updates.
+[Deploy to a cloud server](./deploy.md) has every step: server, HTTPS, automatic start, moving your data, backups and updates. If your server runs Coolify, use [Deploy with Coolify](./deploy-coolify.md).
 
 ## Upgrading a database from an earlier version
 

@@ -1,5 +1,7 @@
 # Deploy to a cloud server
 
+**Using Coolify?** Follow [Deploy with Coolify](./deploy-coolify.md) instead.
+
 These steps put the portal on your own Ubuntu server, with HTTPS, a restart after every reboot, and daily backups. Type the commands on the server over SSH unless a step says otherwise.
 
 ## What you need
@@ -97,7 +99,7 @@ EOF'
 
 - Never share this file or put it on GitHub.
 - Do not set `SEED_DEMO_DATA`. It would create demo accounts whose passwords are public.
-- `TRUST_PROXY=1` is for Caddy alone. If you also put Cloudflare or another proxy in front, use `2`.
+- `TRUST_PROXY=1` is for Caddy alone. With Cloudflare, choose "DNS only"; otherwise Caddy reports Cloudflare's address for every visitor, and the sign-in limit is shared by all of them.
 
 ## 6. Create the owner, or move your data
 

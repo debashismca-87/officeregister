@@ -12,6 +12,7 @@ This folder contains the complete documentation for the Chakraborty Enterprise e
 | [Features & user guide](./features.md) | Step-by-step usage for Admin/HR and Employee roles, plus cross-cutting features (notifications, command palette, audit, documents) |
 | [API reference](./api-reference.md) | All REST endpoints, permissions, payloads, responses, error shapes, import formats, examples |
 | [Business rules](./business-rules.md) | Holidays-aware working days, leave/comp-off/half-day rules, statutory payroll formulas, onboarding rules, notifications/audit catalogues, limits |
+| [Deploy with Coolify](./deploy-coolify.md) | Self-hosted Coolify: storage, secret, domain, backups, updates |
 | [Deploy to a cloud server](./deploy.md) | Ubuntu server, HTTPS, automatic start, backups, updates |
 | [Accounting rules](./accounting-rules.md) | PF, ESI and professional tax: rules, sources, and what to confirm before filing |
 | [Testing & CI](./testing.md) | API integration suite (487 checks), agent-browser UI regression tests (55 checks), CI workflow, manual QA checklist |

@@ -12,7 +12,7 @@ This folder contains the complete documentation for the Chakraborty Enterprise e
 | [Features & user guide](./features.md) | Step-by-step usage for Admin/HR and Employee roles, plus cross-cutting features (notifications, command palette, audit, documents) |
 | [API reference](./api-reference.md) | All REST endpoints, permissions, payloads, responses, error shapes, import formats, examples |
 | [Business rules](./business-rules.md) | Holidays-aware working days, leave/comp-off/half-day rules, statutory payroll formulas, onboarding rules, notifications/audit catalogues, limits |
-| [Testing & CI](./testing.md) | API integration suite (282 checks), agent-browser UI regression tests (27 checks), CI workflow, manual QA checklist |
+| [Testing & CI](./testing.md) | API integration suite (295 checks), agent-browser UI regression tests (27 checks), CI workflow, manual QA checklist |
 | [UI & design](./ui-design.md) | Product UI conventions, design tokens, responsive behavior, print, accessibility, design check status |
 | [Troubleshooting](./troubleshooting.md) | Common problems and fixes (ports, Node version, rate limit, locked payroll, migrations, uploads, backups) |
 

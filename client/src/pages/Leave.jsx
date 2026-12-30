@@ -90,7 +90,8 @@ function LeaveApprovals() {
     return user.employeeId != null && leave.employee_id === user.employeeId;
   }
   function canReview(leave) {
-    if (isOwnLeave(leave)) return false;
+    // Q9: a sole active company owner may approve their own leave; other owners wait for another.
+    if (isOwnLeave(leave)) return Boolean(user.isOwner && user.soleOwner);
     const staffTarget = leave.employee_portal_role === 'admin' || leave.employee_portal_role === 'hr';
     if (staffTarget && !user.isOwner) return false;
     return true;

@@ -165,20 +165,26 @@ function PayrollRegister() {
 
   // Owner decision Q1: no self-approval; HR/administrator payslips need a company owner.
   const canManageRow = (row) => {
-    if (user.employeeId != null && row.employee_id === user.employeeId) return false;
+    const ownRow = user.employeeId != null && row.employee_id === user.employeeId;
+    // Q9: a sole active company owner may edit/process their own payslip.
+    if (ownRow && !(user.isOwner && user.soleOwner)) return false;
     if ((row.portal_role === 'admin' || row.portal_role === 'hr') && !user.isOwner) return false;
     return true;
   };
   const rowManageHint = (row) =>
     user.employeeId != null && row.employee_id === user.employeeId
-      ? 'You cannot change your own payslip'
+      ? user.isOwner
+        ? 'Another company owner must change your payslip'
+        : 'You cannot change your own payslip'
       : 'Company owner approval required for HR/administrator payslips';
   const processedRows = data ? data.rows.filter((row) => row.status === 'Processed') : [];
   // N8: Mark paid processes the permitted payslips and skips protected ones (own payslip, or
-  // HR/administrator payslips unless a company owner); show what will be skipped.
+  // HR/administrator payslips unless a company owner); a sole owner may pay their own (Q9).
   const protectedProcessed = processedRows.filter(
     (row) =>
-      (user.employeeId != null && row.employee_id === user.employeeId) ||
+      (user.employeeId != null &&
+        row.employee_id === user.employeeId &&
+        !(user.isOwner && user.soleOwner)) ||
       (!user.isOwner && (row.portal_role === 'admin' || row.portal_role === 'hr'))
   );
   const markPaidWillSkip = protectedProcessed.length > 0;

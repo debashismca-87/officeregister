@@ -5,7 +5,8 @@ import {
   hashPassword,
   publicUser,
   signToken,
-  verifyPassword
+  verifyPassword,
+  isSoleActiveOwner
 } from '../auth.mjs';
 import { logAudit } from '../audit.mjs';
 import { getEmploymentAccess } from '../access.mjs';
@@ -94,7 +95,12 @@ router.post('/login', (req, res) => {
 
   res.json({
     token: signToken(user),
-    user: { ...publicUser(user), employmentAccess: access.state, accessEndsAt: access.accessEndsAt }
+    user: {
+      ...publicUser(user),
+      soleOwner: isSoleActiveOwner({ isOwner: Boolean(user.is_owner) }),
+      employmentAccess: access.state,
+      accessEndsAt: access.accessEndsAt
+    }
   });
 });
 

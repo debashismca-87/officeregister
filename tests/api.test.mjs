@@ -2105,6 +2105,127 @@ try {
     JSON.stringify({ exit: uiCiExit, output: uiCiOutput.slice(0, 240) })
   );
 
+  // ---------- Q9: sole active company owner may approve own leave and pay ----------
+  const q9Emp = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'Q9',
+      last_name: 'SoleOwner',
+      email: 'q9.owner.employee@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Owner',
+      joining_date: testDay(-60),
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 100000
+    }
+  });
+  const q9EmpId = q9Emp.data?.employee?.id;
+  const q9OwnerUser = await call('POST', '/users', {
+    token: admin,
+    body: {
+      name: 'Q9 Owner',
+      email: 'q9.owner@chakraborty.in',
+      password: 'Q9Owner@12345',
+      role: 'admin',
+      employee_id: q9EmpId,
+      is_owner: true
+    }
+  });
+  const q9UserId = q9OwnerUser.data?.user?.id;
+  check('Q9 owner account linked to employee created', q9OwnerUser.status === 201 && q9OwnerUser.data.user.is_owner === 1, JSON.stringify(q9OwnerUser.data));
+  const q9Login = await call('POST', '/auth/login', { body: { email: 'q9.owner@chakraborty.in', password: 'Q9Owner@12345' } });
+  const q9Pw = await call('POST', '/auth/change-password', {
+    token: q9Login.data?.token,
+    body: { current_password: 'Q9Owner@12345', new_password: 'Q9Owner@67890' }
+  });
+  const q9Token = q9Pw.data?.token || q9Login.data?.token;
+  const q9MeSole = await call('GET', '/auth/me', { token: q9Token });
+  check('Q9 owner user reports soleOwner before handover', q9MeSole.data?.user?.isOwner === true && q9MeSole.data?.user?.soleOwner === false, JSON.stringify(q9MeSole.data?.user));
+
+  const q9Handover = await call('PATCH', `/users/${adminUserId}`, { token: q9Token, body: { is_owner: false } });
+  const q9MeAfter = await call('GET', '/auth/me', { token: q9Token });
+  check(
+    'Q9 owner becomes the sole active owner',
+    q9Handover.status === 200 &&
+      q9MeAfter.data?.user?.isOwner === true &&
+      q9MeAfter.data?.user?.soleOwner === true,
+    JSON.stringify(q9MeAfter.data?.user)
+  );
+
+  const q9HolidaySet = new Set((await call('GET', '/holidays', { token: hr })).data.holidays.map((h) => h.date));
+  const q9LeaveDate = testPickWorkingDate(testMonday(4), q9HolidaySet);
+  const q9LeaveApply = await call('POST', '/leaves', {
+    token: q9Token,
+    body: { leave_type: 'Casual', start_date: q9LeaveDate, end_date: q9LeaveDate, reason: 'Q9 sole owner own leave' }
+  });
+  check('Q9 sole owner can apply for their own leave', q9LeaveApply.status === 201, JSON.stringify(q9LeaveApply.data));
+  const q9LeaveId = q9LeaveApply.data?.item?.id;
+  const q9SelfReview = await call('PATCH', `/leaves/${q9LeaveId}/review`, {
+    token: q9Token,
+    body: { status: 'Approved', review_note: 'Sole owner self approval' }
+  });
+  check('sole active owner can approve their own leave', q9SelfReview.status === 200 && q9SelfReview.data.item.status === 'Approved', JSON.stringify(q9SelfReview.data));
+
+  const q9Base = new Date();
+  const q9Next2 = new Date(q9Base.getFullYear(), q9Base.getMonth() + 2, 1);
+  const q9Month = `${q9Next2.getFullYear()}-${String(q9Next2.getMonth() + 1).padStart(2, '0')}`;
+  const q9Gen = await call('POST', '/payroll/generate', { token: admin, body: { month: q9Month } });
+  if (q9Gen.status !== 200) throw new Error('Q9 payroll generation failed: ' + JSON.stringify(q9Gen.data));
+  const q9Rows = (await call('GET', `/payroll?month=${q9Month}`, { token: hr })).data.rows;
+  const q9Slip = q9Rows.find((r) => r.employee_id === q9EmpId);
+  check('Q9 payslip exists for the sole owner employee', Boolean(q9Slip), JSON.stringify(q9Rows?.map((r) => [r.employee_id, r.status])));
+  const q9OwnPayslip = await call('PATCH', `/payroll/${q9Slip.id}`, {
+    token: q9Token,
+    body: { bonus: 100, status: 'Processed' }
+  });
+  check(
+    'sole active owner can edit/process their own payslip',
+    q9OwnPayslip.status === 200 && q9OwnPayslip.data.item.bonus === 100 && q9OwnPayslip.data.item.status === 'Processed',
+    JSON.stringify(q9OwnPayslip.data)
+  );
+  const q9EmpDetail = (await call('GET', `/employees/${q9EmpId}`, { token: hr })).data.employee;
+  const q9OwnSalary = await call('PUT', `/employees/${q9EmpId}`, {
+    token: q9Token,
+    body: fullEmployeePayload(q9EmpDetail, { monthly_salary: 105000, pf_enabled: false })
+  });
+  check(
+    'sole active owner can change their own salary and statutory flags',
+    q9OwnSalary.status === 200 && q9OwnSalary.data.employee.monthly_salary === 105000 && q9OwnSalary.data.employee.pf_enabled === 0,
+    JSON.stringify(q9OwnSalary.data)
+  );
+  const q9OwnMarkPaid = await call('POST', '/payroll/mark-paid', { token: q9Token, body: { month: q9Month } });
+  check(
+    'sole active owner Mark paid pays their own processed payslip',
+    q9OwnMarkPaid.status === 200 &&
+      q9OwnMarkPaid.data.updated === 1 &&
+      q9OwnMarkPaid.data.skipped === 0,
+    JSON.stringify(q9OwnMarkPaid.data)
+  );
+  const q9SlipAfter = (await call('GET', `/payroll?month=${q9Month}`, { token: hr })).data.rows.find((r) => r.id === q9Slip.id);
+  check('sole owner payslip is Paid after Mark paid', q9SlipAfter?.status === 'Paid', JSON.stringify(q9SlipAfter));
+
+  // With a second active owner again, self-approval must be blocked.
+  const q9RestoreOwner = await call('PATCH', `/users/${adminUserId}`, { token: q9Token, body: { is_owner: true } });
+  const q9MeTwoOwners = await call('GET', '/auth/me', { token: q9Token });
+  check(
+    'restoring a second active owner clears soleOwner',
+    q9RestoreOwner.status === 200 && q9MeTwoOwners.data?.user?.soleOwner === false,
+    JSON.stringify(q9MeTwoOwners.data?.user)
+  );
+  const q9LeaveDate2 = testPickWorkingDate(testAddDays(q9LeaveDate, 1), q9HolidaySet);
+  const q9Leave2 = await call('POST', '/leaves', {
+    token: q9Token,
+    body: { leave_type: 'Casual', start_date: q9LeaveDate2, end_date: q9LeaveDate2, reason: 'Q9 two owners own leave' }
+  });
+  const q9SelfReviewTwo = await call('PATCH', `/leaves/${q9Leave2.data?.item?.id}/review`, {
+    token: q9Token,
+    body: { status: 'Approved' }
+  });
+  check('owner cannot approve their own leave when another active owner exists (403)', q9SelfReviewTwo.status === 403, JSON.stringify(q9SelfReviewTwo.data));
+  const q9OwnPayslipTwo = await call('PATCH', `/payroll/${q9Slip.id}`, { token: q9Token, body: { bonus: 1 } });
+  check('owner cannot edit their own payslip when another active owner exists (403)', q9OwnPayslipTwo.status === 403, JSON.stringify(q9OwnPayslipTwo.data));
+
   // Per-IP login limit (kept last: it exhausts this test client's IP quota)
   for (let i = 0; i < 30; i += 1) {
     await call('POST', '/auth/login', { body: { email: `ipprobe${i}@test.in`, password: 'wrong-password' } });

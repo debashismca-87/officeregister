@@ -352,7 +352,7 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 | Q6 | Should staff see Draft payslips? | No, only Processed and Paid |
 | Q7 | Who can cancel approved leave? | HR or admin, before the leave starts |
 | Q8 | Should year-end leave be split between years? | Yes |
-| Q9 | Who approves the owner's own leave and pay if there is only one owner? | Appoint a second owner |
+| Q9 | Who approves the owner's own leave and pay if there is only one owner? | **Answered:** the single active owner approves their own leave and pay (self-review, edit/delete/process/mark-paid own payslip, own salary/statutory flags) while they are the only active owner; if another active owner exists, self-approval stays blocked. Implemented with `isSoleActiveOwner` and the `soleOwner` session field. |
 
 ## What to keep
 

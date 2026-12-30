@@ -180,9 +180,13 @@ export default function EmployeeForm({ mode }) {
   // HR/administrator records require a company owner.
   const editingSelf = isEdit && user.employeeId != null && String(user.employeeId) === String(id);
   const staffTarget = Boolean(login && (login.role === 'admin' || login.role === 'hr'));
-  const payLocked = isEdit && (editingSelf || (staffTarget && !user.isOwner));
-  const payLockReason = editingSelf
-    ? 'You cannot change your own salary or statutory settings.'
+  // Q9: a sole active company owner may change their own salary/statutory settings.
+  const selfPayBlocked = editingSelf && !(user.isOwner && user.soleOwner);
+  const payLocked = isEdit && (selfPayBlocked || (staffTarget && !user.isOwner));
+  const payLockReason = selfPayBlocked
+    ? user.isOwner
+      ? 'Another company owner must change your salary or statutory settings.'
+      : 'You cannot change your own salary or statutory settings.'
     : staffTarget
       ? 'Only a company owner can change salary and statutory settings for HR and administrators.'
       : '';

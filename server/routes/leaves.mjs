@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
-import { authRequired, requireRole } from '../auth.mjs';
+import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
 import { getLeaveBalances } from '../leave-utils.mjs';
 import {
   countWorkdaysWithHolidays,
@@ -216,8 +216,13 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
   const leave = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
   if (!leave) return res.status(404).json({ error: 'Leave request not found.' });
 
-  // No self-review for anyone; HR/admin leave requires a company owner (owner decision Q1).
-  if (req.user.employeeId != null && req.user.employeeId === leave.employee_id) {
+  // No self-review for anyone, except a sole active company owner (Q9); HR/admin leave requires
+  // a company owner (owner decision Q1).
+  if (
+    req.user.employeeId != null &&
+    req.user.employeeId === leave.employee_id &&
+    !isSoleActiveOwner(req.user)
+  ) {
     return res.status(403).json({ error: 'You cannot review your own leave request.' });
   }
   const leaveTargetUser = db.prepare('SELECT role FROM users WHERE employee_id = ?').get(leave.employee_id);

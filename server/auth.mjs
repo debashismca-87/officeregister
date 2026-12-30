@@ -48,6 +48,16 @@ export function publicUser(user) {
   };
 }
 
+/**
+ * Q9: when there is exactly one active company owner, that owner approves their own leave and
+ * own pay (self-approval exception). With two or more active owners, self-approval stays blocked.
+ */
+export function isSoleActiveOwner(user) {
+  if (!user?.isOwner) return false;
+  const row = db.prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1').get();
+  return Number(row.c) === 1;
+}
+
 export function authRequired(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -81,6 +91,7 @@ export function authRequired(req, res, next) {
     mustChangePassword: Boolean(row.must_change_password),
     isOwner: Boolean(row.is_owner)
   };
+  req.user.soleOwner = isSoleActiveOwner(req.user);
 
   // Employment access policy (owner decision Q2): resigned employees keep full access through
   // their exit date, then get a one-month read-only window for payslips/documents, then none.

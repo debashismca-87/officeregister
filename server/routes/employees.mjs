@@ -1,6 +1,6 @@
 import express, { Router } from 'express';
 import { db, nextEmployeeCode } from '../db.mjs';
-import { authRequired, hashPassword, requireRole } from '../auth.mjs';
+import { authRequired, hashPassword, requireRole, isSoleActiveOwner } from '../auth.mjs';
 import {
   EMPLOYEE_STATUSES,
   EMPLOYMENT_TYPES,
@@ -418,7 +418,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     Number(existing.esi_enabled) !== Number(data.esi_enabled) ||
     Number(existing.pt_enabled) !== Number(data.pt_enabled);
   if (payFieldsChanged) {
-    if (req.user.employeeId != null && req.user.employeeId === id) {
+    if (req.user.employeeId != null && req.user.employeeId === id && !isSoleActiveOwner(req.user)) {
       return res.status(403).json({ error: 'You cannot change your own salary or statutory settings.' });
     }
     if (linked && ['admin', 'hr'].includes(linked.role) && !req.user.isOwner) {

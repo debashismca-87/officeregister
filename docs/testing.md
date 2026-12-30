@@ -2,7 +2,7 @@
 
 ## Automated API integration suite
 
-**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 282 · **Runtime:** a few seconds. All test dates are derived from the current date (5.1), so the suite passes under a simulated clock.
+**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 295 · **Runtime:** a few seconds. All test dates are derived from the current date (5.1), so the suite passes under a simulated clock.
 
 ### How it works
 
@@ -54,6 +54,7 @@ Your real database (`server/data/officeregister.db`) is **never touched** by the
 | Serving notice (N5) | Resigned employee with future exit date can check in and apply for leave (up to exit date); leave rejected after the exit date (400); payroll generation still excludes Resigned (Phase 3 item 3.3) |
 | Alumni UI & mark-paid (N6, N8) | Mark paid pays permitted processed payslips and skips own/HR/admin ones, reports `skipped` counts, leaves skipped rows Processed, owner then pays the rest; UI browser tests cover former-HR My Payslips and two-item menu |
 | Smaller issues (N9) | UI test runner fails in CI when `agent-browser` is missing (exit 1, FAIL); 30 failed logins from one address do not block valid office sign-ins; raised per-IP ceiling still blocks (429); browser tests cover My documents upload date and stale forced-password-change error clearing without reload |
+| Sole owner self-approval (Q9) | logged-in user reports `soleOwner` false before handover / true after becoming the only active owner; sole owner can apply and approve own leave, edit/process own payslip, change own salary/statutory flags, and Mark paid pays own processed payslip (`updated 1, skipped 0`, row Paid); restoring a second active owner flips `soleOwner` false and self-review / own payslip edit return 403 again |
 | Date independence (5.1) | Test dates derive from the current clock (leave week picks a free future Mon–Wed and creates/reuses a holiday; holidays/import dates follow the test year; seeded counts asserted by range); suite verified passing under simulated dates: 12 Jan 2027, 18 Jan 2027, 1 Jan 2027, weekend 16 Jan 2027, 1 Mar 2027, 16 Feb 2028 |
 | Misc | unknown `/api` route returns 404 JSON |
 
@@ -78,7 +79,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (282 API checks; date-independent via clock-relative test data)
+5. `npm test` (295 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 

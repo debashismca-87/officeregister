@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
-import { authRequired, requireRole } from '../auth.mjs';
+import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
 import {
   isMonthStr,
   monthBounds,
@@ -41,7 +41,7 @@ function portalUserForEmployee(employeeId) {
  * only be changed (or deleted) by a company owner.
  */
 function canChangePayslip(req, res, employeeId, action = 'edit') {
-  if (req.user.employeeId != null && req.user.employeeId === employeeId) {
+  if (req.user.employeeId != null && req.user.employeeId === employeeId && !isSoleActiveOwner(req.user)) {
     res.status(403).json({ error: `You cannot ${action} your own payslip.` });
     return false;
   }
@@ -242,7 +242,13 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
   // N8: pay the payslips this caller may pay; skip the rest (own payslip, and HR/administrator
   // payslips unless a company owner) and report how many were skipped.
   const permitted = processed.filter((row) => {
-    if (req.user.employeeId != null && row.employee_id === req.user.employeeId) return false;
+    if (
+      req.user.employeeId != null &&
+      row.employee_id === req.user.employeeId &&
+      !isSoleActiveOwner(req.user)
+    ) {
+      return false;
+    }
     if (!req.user.isOwner && (row.portal_role === 'admin' || row.portal_role === 'hr')) return false;
     return true;
   });

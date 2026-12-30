@@ -76,7 +76,7 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `npm start` | Serves the built client and API from :4000 (requires `JWT_SECRET`) |
 | `npm run seed` | Seeds demo data into an empty database; needs `-- --force` when data exists, and then backs up before **replacing everything** |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, `--name`, `--password`, `--force`, or `ADMIN_*` env vars) |
-| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 52 owner-decision checks on :4995 and 54 production checks on :4994 (after 55 statutory-amount checks) (derived from the current date; see Testing → date simulations) |
+| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 52 owner-decision checks on :4995 and 55 production checks on :4994 (after 55 statutory-amount checks) (derived from the current date; see Testing → date simulations) |
 | `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (55 checks, 8 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
 | `npm run backup` | Writes a consistent copy of the database to `server/data/backups/officeregister-<timestamp>.db` via `VACUUM INTO` |
 | `npm run restore -- <file>` | Checks the backup, saves the current database, then replaces it |
@@ -89,7 +89,7 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `JWT_SECRET` | **required** | Signs JWT session tokens. The API server refuses to start without it (`server/require-env.mjs`). `npm run dev` passes a development-only value; `npm test` / `npm run test:ui` pass their own test values. |
 | `TRUST_PROXY` | unset | Express `trust proxy` setting when behind a reverse proxy: hop count like `1`, `true`, or proxy IP/CIDR list. Unset keeps the direct socket address (spoofed `X-Forwarded-For` ignored). |
 | `SEED_DEMO_DATA` | off | When `1`, `true` or `yes`, an empty database is seeded with demo data/accounts on startup. `npm run dev` and the test runners enable it; production leaves it unset. |
-| `DB_PATH` | `server/data/officeregister.db` | SQLite file location (directory must be writable; parent dir must exist) |
+| `DB_PATH` | `server/data/officeregister.db` | SQLite file location (the folder must be writable; it is created if missing) |
 | `HOST` | all addresses | Address to listen on. Use `127.0.0.1` when an HTTPS proxy runs on the same machine |
 | `BACKUP_COPY_DIR` | unset | A second folder for the daily backup, on another disk or a synced folder. It must already exist |
 | `BACKUP_KEEP` | `30` | How many automatic backups to keep in each place |

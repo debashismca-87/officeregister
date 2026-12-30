@@ -286,6 +286,14 @@ try {
   const plain = await fetch(`${base}/health`);
   check('HTTPS visitors are told to stay on HTTPS', secure.headers.has('strict-transport-security') && !plain.headers.has('strict-transport-security'));
 
+  // ---------- Data folder ----------
+  const code = path.join(workDir, 'code', 'server');
+  fs.mkdirSync(code, { recursive: true });
+  for (const name of ['db.mjs', 'statutory.mjs']) fs.copyFileSync(path.join(root, 'server', name), path.join(code, name));
+  const elsewhere = path.join(workDir, 'elsewhere', 'app.db');
+  res = await runNode([path.join(code, 'db.mjs')], { DB_PATH: elsewhere });
+  check('with DB_PATH set, nothing is written in the code folder', res.code === 0 && fs.existsSync(elsewhere) && !fs.existsSync(path.join(code, 'data')), res);
+
   // ---------- Upgrade ----------
   const oldDb = path.join(workDir, 'old.db');
   withDb(dbPath, (conn) => conn.prepare('VACUUM INTO ?').run(oldDb));

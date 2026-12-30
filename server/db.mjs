@@ -5,10 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { pensionEligible, splitAllowances } from './statutory.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.join(__dirname, 'data');
-fs.mkdirSync(dataDir, { recursive: true });
-
-const dbPath = process.env.DB_PATH || path.join(dataDir, 'officeregister.db');
+const dbPath = process.env.DB_PATH || path.join(__dirname, 'data', 'officeregister.db');
+// Only the database's own folder: on a server the code folder can be read-only.
+fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
 export const dbPathResolved = dbPath;
 
 export const db = new DatabaseSync(dbPath);

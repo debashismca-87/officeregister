@@ -12,7 +12,7 @@
 
 ## Production suite
 
-**File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 54. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
+**File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 55. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
 
 ## Automated API integration suite
 
@@ -93,7 +93,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (487 API checks; date-independent via clock-relative test data)
+5. `npm test` (488 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 

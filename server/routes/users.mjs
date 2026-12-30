@@ -42,6 +42,10 @@ router.post('/', (req, res) => {
   if (!email || !isValidEmail(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (password.length < 10) return res.status(400).json({ error: 'Password must be at least 10 characters.' });
   if (!ROLES.includes(role)) return res.status(400).json({ error: 'Choose a valid role.' });
+  // N2: only a company owner may grant HR or administrator roles.
+  if (['hr', 'admin'].includes(role) && !req.user.isOwner) {
+    return res.status(403).json({ error: 'Only a company owner can grant HR or administrator roles.' });
+  }
   if (requestedOwner && !req.user.isOwner) {
     return res.status(403).json({ error: 'Only a company owner can grant owner status.' });
   }
@@ -76,6 +80,12 @@ router.patch('/:id', (req, res) => {
   const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Portal account not found.' });
 
+  // N1: only a company owner may change a company owner's account (password, email, role,
+  // active flag, employee link, name).
+  if (existing.is_owner && !req.user.isOwner) {
+    return res.status(403).json({ error: "Only a company owner can change a company owner's account." });
+  }
+
   const body = req.body ?? {};
   const next = {
     name: body.name !== undefined ? str(body.name) : existing.name,
@@ -88,6 +98,24 @@ router.patch('/:id', (req, res) => {
   if (!next.name) return res.status(400).json({ error: 'Name is required.' });
   if (!next.email || !isValidEmail(next.email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (!ROLES.includes(next.role)) return res.status(400).json({ error: 'Choose a valid role.' });
+
+  const roleChanged = next.role !== existing.role;
+  const employeeLinkChanged = (next.employee_id ?? null) !== (existing.employee_id ?? null);
+
+  // N2: nobody may change their own employee link; only a company owner may change the role or
+  // employee link of an HR/administrator account, or grant an HR/administrator role.
+  if (id === req.user.id && employeeLinkChanged) {
+    return res.status(400).json({ error: 'You cannot change your own employee link.' });
+  }
+  if (
+    (roleChanged || employeeLinkChanged) &&
+    (['hr', 'admin'].includes(existing.role) || ['hr', 'admin'].includes(next.role)) &&
+    !req.user.isOwner
+  ) {
+    return res.status(403).json({
+      error: 'Only a company owner can change the role or employee link of HR and administrator accounts.'
+    });
+  }
 
   let nextIsOwner = existing.is_owner;
   if (body.is_owner !== undefined) {
@@ -106,6 +134,18 @@ router.patch('/:id', (req, res) => {
     if (next.role !== 'admin') return res.status(400).json({ error: 'You cannot remove your own admin role.' });
     if (existing.is_owner && nextIsOwner === 0) {
       return res.status(400).json({ error: 'You cannot remove your own owner status.' });
+    }
+  }
+
+  // Always keep at least one active company owner.
+  const removesActiveOwner =
+    existing.is_owner && existing.active && (nextIsOwner === 0 || next.role !== 'admin' || next.active === 0);
+  if (removesActiveOwner) {
+    const otherActiveOwners = db
+      .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
+      .get(id).c;
+    if (otherActiveOwners === 0) {
+      return res.status(400).json({ error: 'At least one active company owner is required.' });
     }
   }
 
@@ -159,8 +199,23 @@ router.patch('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
   const id = Number(req.params.id);
   if (id === req.user.id) return res.status(400).json({ error: 'You cannot delete your own account.' });
-  const existing = db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT id, name, email, is_owner, active FROM users WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Portal account not found.' });
+
+  // N1: only a company owner may delete a company owner's account, and the last active owner
+  // can never be removed.
+  if (existing.is_owner && !req.user.isOwner) {
+    return res.status(403).json({ error: "Only a company owner can delete a company owner's account." });
+  }
+  if (existing.is_owner && existing.active) {
+    const otherActiveOwners = db
+      .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
+      .get(id).c;
+    if (otherActiveOwners === 0) {
+      return res.status(400).json({ error: 'At least one active company owner is required.' });
+    }
+  }
+
   db.prepare('DELETE FROM users WHERE id = ?').run(id);
   logAudit(req, 'deleted portal user', 'User', id, `${existing.name} (${existing.email})`);
   res.json({ message: 'Portal account deleted.' });

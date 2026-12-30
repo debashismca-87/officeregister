@@ -24,10 +24,11 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | 404 | Resource not found |
 | 409 | Conflict — duplicate email/department/holiday, overlapping leave, locked month/payroll, cannot move status backwards, already checked in/out, already reviewed |
 | 413 | Request body too large (JSON limit 100 KB default; 10 MB on authenticated import/upload/photo routes) |
-| 429 | Too many failed login attempts (10 per email+IP, 30 per IP, per 15 minutes) |
+| 429 | Too many failed login attempts (10 per email+IP, 100 per IP, per 15 minutes) |
 | 500 | Unexpected server error (details are logged server-side only) |
 
-- **Rate limiting:** only `POST /api/auth/login`. A successful login clears the `ip|email` counter; the per-IP counter expires after its 15-minute window. `X-Forwarded-For` is ignored unless `TRUST_PROXY` is configured.
+- **Rate limiting:** only `POST /api/auth/login`. A successful login clears the `ip|email` counter; the per-IP counter expires after its 15-minute window. The per-IP ceiling is 100 failures per 15 minutes (raised from 30 — N9) so a shared office address is not blocked by colleague mistakes. `X-Forwarded-For` is ignored unless `TRUST_PROXY` is configured (required behind a reverse proxy).
+- **Owner protection (N1):** only a company owner may change or delete an owner account (password, email, role, active, employee link) or change an owner's login email/employee delete through the employee record; at least one active owner must always remain (400). **N2:** nobody may change their own employee link (400); only a company owner may change the role or employee link of an HR/administrator account, grant `hr`/`admin` roles, or create HR/admin accounts (403). **N3:** only a company owner may change `status` or `exit_date` for an HR/administrator employee (403); the last active owner cannot be resigned through the employee record (400).
 - **Forced password change:** while `mustChangePassword` is true, every authenticated endpoint except `GET /auth/me` and `POST /auth/change-password` returns 403.
 - **Session invalidation:** tokens carry a version (`tv`); a password change or admin reset increments `users.token_version`, so older tokens return 401.
 
@@ -76,7 +77,7 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | POST | `/payroll/generate` | Manager | Generate missing draft payslips for a month |
 | POST | `/payroll/lock` | Manager | Lock a month |
 | POST | `/payroll/unlock` | Admin | Unlock a month |
-| POST | `/payroll/mark-paid` | Manager | Mark all Processed payslips Paid (own/HR/admin rows require owner; not own) |
+| POST | `/payroll/mark-paid` | Manager | Mark permitted Processed payslips Paid, skipping own/HR/admin ones and reporting `skipped` |
 | PATCH | `/payroll/:id` | Manager | Edit payslip breakdown/status/notes (not own; HR/admin payslips require company owner) |
 | DELETE | `/payroll/:id` | Manager | Delete a Draft payslip (not own; HR/admin payslips require company owner) |
 | GET | `/onboarding` | Manager | Onboarding workspace list |
@@ -120,7 +121,7 @@ Response:
   "employee": { "id": 1, "employee_code": "EMP-0001", "first_name": "Priya", "last_name": "Sen", "designation": "Senior Software Engineer", "status": "Active", "employee_email": "priya.sen@chakraborty.in", "phone": "+91 98301 24517", "photo": null, "department_name": "Engineering", "department_code": "ENG" }
 }
 ```
-`employee` is `null` for accounts not linked to an employee. `employmentAccess` is `active`, `alumni` (resigned; one-month read-only window until `accessEndsAt`), or blocked (`ended` should not be reachable — old sessions get 401). `isOwner` marks a company owner (admin). Allowed by `authRequired` while `employmentAccess` is `alumni` (see 2.3 rules): `GET /auth/me`, `POST /auth/change-password`, `GET /payroll/mine`, own `GET /employees/:id`, own `GET /employees/:id/documents`, own `GET /documents/:id/download`; everything else returns 403.
+`employee` is `null` for accounts not linked to an employee. `employmentAccess` is `active`, `alumni` (resigned; one-month read-only window until `accessEndsAt`), or blocked (`ended` should not be reachable — old sessions get 401). `isOwner` marks a company owner (admin). Allowed by `authRequired` while `employmentAccess` is `alumni` (see 2.3 rules): `GET /auth/me`, `POST /auth/change-password`, `GET /payroll/mine`, own `GET /employees/:id`, own `GET /employees/:id/documents`, own `GET /documents/:id/download`; everything else returns 403. **N4:** setting Resigned requires an `exit_date` (API + CSV import); legacy Resigned rows without one use a fixed stored date (`updated_at`, then `joining_date`), never today, and are backfilled on startup, so the one-month window cannot renew forever. **N5:** `isEmployedOn` — employed up to and including the exit date — is used for check-in and leave applying (serving-notice staff may check in/apply until their exit date; payroll generation still excludes Resigned until Phase 3 item 3.3).
 
 ### `POST /auth/change-password`
 
@@ -184,7 +185,7 @@ Access: Manager. Body:
   "reporting_manager_id": 1, "probation_end_date": "2026-07-04", "confirmation_date": "2026-07-04",
   "exit_date": null, "exit_reason": "",
   "pf_enabled": true, "esi_enabled": false, "pt_enabled": true,
-  "create_login": true, "login_role": "employee", "login_password": "Test@1234"
+  "create_login": true, "login_role": "employee", "login_password": "Test@12345"
 }
 ```
 
@@ -194,7 +195,8 @@ Validation rules:
 - Optional dates must be valid `YYYY-MM-DD`. `reporting_manager_id` must exist and not equal the employee's own id (on update).
 - `pf_enabled` defaults on (1); `esi_enabled` defaults off (0); `pt_enabled` defaults on (1).
 - `email` unique across employees (case-insensitive) → 409.
-- When `create_login`: `login_password` ≥ 10 chars; `login_role` ∈ employee/hr/admin (`admin` only when the caller is admin); the email must not already exist on a portal user. The created account gets `must_change_password = 1`.
+- `status: "Resigned"` requires a valid `exit_date` → otherwise 400 `"An exit date is required when marking an employee as Resigned."`.
+- When `create_login`: `login_password` ≥ 10 chars; `login_role` ∈ employee/hr/admin; **only a company owner may grant `hr` or `admin`** (403 otherwise); the email must not already exist on a portal user. The created account gets `must_change_password = 1`.
 - Employee code is generated as `EMP-####` (next number after the current max).
 - Side effects: creates onboarding checklist (10 tasks), audit "created employee", notifies managers.
 
@@ -202,7 +204,7 @@ Response 201: `{ employee, login, onboarding }`.
 
 ### `PUT /employees/:id`
 
-Access: Manager. Same body fields as create (except `create_login`, `login_role`, `login_password`). All fields are replaced from the payload (the client sends the full record). If the **employee's own email changes** and a linked login exists, the login's email is updated (conflict-checked); an unrelated edit never rewrites the login email. Changing an administrator's login email this way is admin-only (403 for HR). Salary (`monthly_salary`) and statutory flags (`pf_enabled`, `esi_enabled`, `pt_enabled`) cannot be changed by the linked employee themselves (403); for HR/administrator-linked employees they require a company owner (403). Self-manager id rejected. Audit "updated employee" (with status/salary/department changes if any). Response `{ employee, login, onboarding }`.
+Access: Manager. Same body fields as create (except `create_login`, `login_role`, `login_password`). All fields are replaced from the payload (the client sends the full record). If the **employee's own email changes** and a linked login exists, the login's email is updated (conflict-checked); an unrelated edit never rewrites the login email. Changing an administrator's login email this way is admin-only (403 for HR); changing a company owner's login email is company-owner-only (403 for non-owner admins — N1). **N3:** changing `status` or `exit_date` for an HR/administrator-linked employee requires a company owner (403); resigning the last active company owner through the employee record is refused (400). Salary (`monthly_salary`) and statutory flags (`pf_enabled`, `esi_enabled`, `pt_enabled`) cannot be changed by the linked employee themselves (403); for HR/administrator-linked employees they require a company owner (403). Self-manager id rejected. Audit "updated employee" (with status/salary/department changes if any). Response `{ employee, login, onboarding }`.
 
 ### `PATCH /employees/:id/photo`
 
@@ -216,15 +218,17 @@ Access: Admin (HR gets 403).
 
 Guards:
 - **400** when the employee is linked to the caller's own portal account (`You cannot delete your own account through the employee record.`) — prevents deleting the signed-in admin's login through the employee record.
+- **403** when the employee is linked to a company owner and the caller is not a company owner (N1); **400** when it would remove the last active company owner.
 - **409** when the employee has any payslip with status `Processed`/`Paid`, or any payslip in a locked month (`payroll_locks.locked = 1`) — response explains to mark the employee as Resigned instead. Employees with only Draft payslips in an unlocked month, or with no payroll history, can still be deleted.
 
 Otherwise: transaction deletes the linked `users` row, then the employee (FK cascades attendance, leave, payroll, documents, onboarding/tasks). Audit includes name + code. Response `{ message: "Employee deleted." }`.
 
 ### `POST /employees/import`
 
-Access: Manager. Body: `{ "rows": [{ "first_name": "...", "last_name": "...", "email": "...", "department": "ENG", "designation": "...", "joining_date": "2027-01-04", "employment_type": "Full-time", "status": "Active", "monthly_salary": 48000, "phone": "", "gender": "", "dob": "", "address": "" }, ...] }`
+Access: Manager. Body: `{ "rows": [{ "first_name": "...", "last_name": "...", "email": "...", "department": "ENG", "designation": "...", "joining_date": "2027-01-04", "employment_type": "Full-time", "status": "Active", "exit_date": "", "exit_reason": "", "monthly_salary": 48000, "phone": "", "gender": "", "dob": "", "address": "" }, ...] }`
 
 - Max 500 rows. Each row validated like create; `department` matched case-insensitively against department name, code, or numeric id.
+- **N4:** `status: "Resigned"` rows must include `exit_date` (otherwise skipped with that error); `exit_date`/`exit_reason` are persisted on inserted rows.
 - Row numbers in `errors` are CSV line numbers (`row = index + 2`).
 - Valid rows are inserted in one transaction with sequential employee codes, onboarding checklists; invalid rows skipped.
 - Audit + manager notification if any created.
@@ -388,8 +392,8 @@ Body `{ "month": "YYYY-MM" }`. Upserts `payroll_locks` (`locked` 1/0, `locked_at
 
 ### `POST /payroll/mark-paid` — Manager
 
-Body `{ "month": "YYYY-MM" }`. 409 if locked. Promotes all rows with status `Processed` to `Paid`, sets `payment_date = today` (and `processed_at` if missing), notifies each affected employee, audits. Owner decision Q1 guards: 403 if any Processed row belongs to the caller's own employee, or (unless the caller is a company owner) any Processed row belongs to an HR/administrator employee; nothing is updated on refusal.
-Response: `{ month, updated, drafts, message }` — `updated` = rows promoted; `drafts` = remaining Draft count; when nothing was processed the message explains why (drafts pending or no payslips).
+Body `{ "month": "YYYY-MM" }`. 409 if locked. Considers rows with status `Processed`. **N8:** pays only the payslips the caller may pay — never their own payslip, and HR/administrator payslips only when the caller is a company owner. Permitted rows become `Paid` with `payment_date = today` (`processed_at` filled if missing) and each affected employee is notified; the rest stay `Processed` and are counted as `skipped`. The request returns 200 even when every processed row is protected (`updated: 0`).
+Response: `{ month, updated, skipped, drafts, message }` — `updated` = rows promoted, `skipped` = protected processed rows left unchanged, `drafts` = remaining Draft count; messages explain skipped rows and pending drafts.
 
 `PATCH /payroll/:id` and `DELETE /payroll/:id` apply the same rule: 403 for your own payslip, and 403 for HR/administrator payslips unless the caller is a company owner. `GET /payroll` rows include `portal_role` (`admin`/`hr`/`employee`/null) so the UI can disable blocked actions.
 
@@ -490,9 +494,9 @@ Returns one of two payloads depending on the caller's role.
 | Method | Path | Body | Response / guards |
 |---|---|---|---|
 | GET | `/users` | — | `{ users: [{ id, name, email, role, employee_id, active, must_change_password, is_owner, created_at, first_name, last_name, employee_code }] }` |
-| POST | `/users` | `{ name, email, password, role, employee_id?, is_owner? }` | 201 `{ user }`; password ≥ 10; unique email; employee must exist and not already be linked; sets `must_change_password = 1`; `is_owner: true` allowed only for admin role and only when the caller is a company owner (403 otherwise, 400 non-admin role) |
-| PATCH | `/users/:id` | any of `{ name, email, role, active, employee_id, password, is_owner }` | `{ user }`; password (if non-empty) ≥ 10 resets hash, sets `must_change_password = 1`, and increments `token_version` (older sessions 401); `is_owner` changes are owner-only (403); only admins can be owners (400); self-guards: cannot set own `active = 0`, own non-admin role, or remove own owner status; unique email & employee link; audit |
-| DELETE | `/users/:id` | — | `{ message }`; not self; 404 if missing; audit |
+| POST | `/users` | `{ name, email, password, role, employee_id?, is_owner? }` | 201 `{ user }`; password ≥ 10; unique email; employee must exist and not already be linked; sets `must_change_password = 1`; **N2:** only a company owner may grant `hr`/`admin` roles (403); `is_owner: true` allowed only for admin role and only when the caller is a company owner (403 otherwise, 400 non-admin role) |
+| PATCH | `/users/:id` | any of `{ name, email, role, active, employee_id, password, is_owner }` | `{ user }`; password (if non-empty) ≥ 10 resets hash, sets `must_change_password = 1`, and increments `token_version` (older sessions 401); **N1:** only a company owner may change a company owner's account (403), and at least one active owner must remain (400); **N2:** nobody may change their own employee link (400), only a company owner may change the role or employee link of an HR/administrator account or grant `hr`/`admin` (403); `is_owner` changes are owner-only (403); only admins can be owners (400); self-guards: cannot set own `active = 0`, own non-admin role, or remove own owner status; unique email & employee link; audit |
+| DELETE | `/users/:id` | — | `{ message }`; not self; 404 if missing; **N1:** only a company owner may delete a company owner's account (403), last active owner cannot be removed (400); audit |
 
 ---
 

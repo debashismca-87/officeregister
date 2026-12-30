@@ -21,6 +21,8 @@ export default function Profile() {
   useEffect(() => {
     if (!employee) return undefined;
     let active = true;
+    setDocuments(null);
+    setDocError('');
     api(`/employees/${employee.id}/documents`)
       .then((res) => {
         if (active) {
@@ -37,7 +39,9 @@ export default function Profile() {
     return () => {
       active = false;
     };
-  }, [employee?.id]);
+    // N9: re-fetch when the forced-password-change gate clears, so the earlier 403 message is
+    // not left behind; also refetch when the linked employee changes.
+  }, [employee?.id, user.mustChangePassword]);
 
   async function downloadDocument(doc) {
     setDownloadingId(doc.id);
@@ -361,7 +365,7 @@ export default function Profile() {
                         <div className="entity-meta">
                           {doc.category}
                           {doc.file_name ? ` · ${doc.file_name}` : ''} · Uploaded{' '}
-                          {formatDate((doc.created_at || '').slice(0, 10))}
+                          {formatDate((doc.uploaded_at || doc.created_at || '').slice(0, 10))}
                         </div>
                       </div>
                       <button

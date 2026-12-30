@@ -23,13 +23,14 @@ import NotificationBell from './NotificationBell.jsx';
 import CommandPalette from './CommandPalette.jsx';
 
 function buildNav(role, employmentAccess) {
+  // N6: exited staff (any prior role) only see Payslips and Profile.
+  if (employmentAccess === 'alumni') {
+    return [
+      { to: '/payroll', label: 'Payslips', icon: Wallet },
+      { to: '/profile', label: 'Profile', icon: UserRound }
+    ];
+  }
   if (role === 'employee') {
-    if (employmentAccess === 'alumni') {
-      return [
-        { to: '/payroll', label: 'Payslips', icon: Wallet },
-        { to: '/profile', label: 'Profile', icon: UserRound }
-      ];
-    }
     return [
       { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/attendance', label: 'My attendance', icon: CalendarCheck },

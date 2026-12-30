@@ -2,7 +2,7 @@
 
 ## Automated API integration suite
 
-**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 231 · **Runtime:** a few seconds.
+**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 282 · **Runtime:** a few seconds. All test dates are derived from the current date (5.1), so the suite passes under a simulated clock.
 
 ### How it works
 
@@ -28,7 +28,7 @@ Your real database (`server/data/officeregister.db`) is **never touched** by the
 | Group | What is checked (examples) |
 |---|---|
 | Health & headers | health JSON, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, Content-Security-Policy with `data:` images and frame/object blocking |
-| Auth | admin/HR/employee logins, bad password 401, seeded users don't need password change, **rate limit 429** after 10 failures (isolated email), per-IP limit across accounts, `X-Forwarded-For` ignored unless `TRUST_PROXY`, `/auth/me` shape (`isOwner`, `employmentAccess`), password change returns fresh token and invalidates old ones, admin reset invalidates sessions, forced-password-change 403 gate (only `/auth/me` + change-password allowed), password minimum 10 across change/reset/user/employee-login |
+| Auth | admin/HR/employee logins, bad password 401, seeded users don't need password change, **rate limit 429** after 10 failures (isolated email), per-IP limit (30 failures do not block valid office sign-ins; raised 100 ceiling still blocks; `X-Forwarded-For` ignored unless `TRUST_PROXY`), `/auth/me` shape (`isOwner`, `employmentAccess`), password change returns fresh token and invalidates old ones, admin reset invalidates sessions, forced-password-change 403 gate (only `/auth/me` + change-password allowed), password minimum 10 across change/reset/user/employee-login |
 | Holidays | seeded holidays (national days), create, duplicate 409, update, delete, CSV import (1 created / 2 errors), employee forbidden |
 | Dashboard | manager payload: 12-month headcount & payroll trends, attendance rate number, exceptions array + counts, active count; employee payload has personal data + onboarding fields |
 | Departments | list, delete blocked while employees exist (409) |
@@ -43,12 +43,18 @@ Your real database (`server/data/officeregister.db`) is **never touched** by the
 | Secrets & startup (review 1.2, 1.3) | server refuses to start without `JWT_SECRET` (exit code + message); seed CLI still runs without the secret; forged token signed with old default secret gets 401; production bundle scan contains no demo credentials; production start on empty DB creates no known-password accounts; `create-admin` creates first admin (without secret), generated admin signs in as active admin, second admin without `--force` refused |
 | Leave input limits (review 1.4) | >366 calendar day range rejected 400; implausible year (2099) rejected 400; 2030-01-01 → 9999-12-31 rejected 400 within 4 s (does not freeze the server) |
 | Delete guards (review 1.5, 1.6) | employee with Paid payslip → delete 409 and nothing removed; Processed payslip → 409; payslip in locked month → 409; draft-only employee deletable once unlocked; mistake hire with no payroll history deletable; admin cannot delete own account via employee record (400) and can still use/sign in to the account; employee record intact |
-| Owner approvals (review 2.1, Q1) | HR cannot review own leave; HR cannot approve an administrator leave; owner can approve both; HR cannot edit own payslip; non-owner admin cannot edit HR/admin payslips; owner can edit/process; bulk mark-paid blocked for HR/non-owner when processed HR/admin rows exist, owner succeeds; HR cannot change own salary/statutory flags, owner required for HR/admin pay fields; non-pay fields still editable; owner flag governance |
+| Owner approvals (review 2.1, Q1 + N8) | HR cannot review own leave; HR cannot approve an administrator leave; owner can approve both; HR cannot edit own payslip; non-owner admin cannot edit HR/admin payslips; owner can edit/process; mark-paid now pays permitted rows and skips/reports protected HR/admin/own rows (owner pays the rest); HR cannot change own salary/statutory flags, owner required for HR/admin pay fields; non-pay fields still editable; owner flag governance |
 | Admin email protection (review 2.2) | HR cannot change an administrator's login email via `PUT /employees/:id` (403, email unchanged, old sign-in still works); HR can still edit non-email fields; an admin can change it and login follows; unrelated updates no longer rewrite login emails |
-| Resigned access (review 2.3, Q2) | resigned with exit date today keeps full access; exit yesterday → alumni login succeeds, payslips/own record/own documents allowed, dashboard/leave/check-in/other employee/notifications 403; exit 40 days ago → old session 401 and fresh login 403; no exit date → operational access blocked immediately with a 1-month alumni window |
+| Resigned access (review 2.3, Q2 + N4) | resigned with exit date today keeps full access; exit yesterday → alumni login succeeds, payslips/own record/own documents allowed, dashboard/leave/check-in/other employee/notifications 403; exit 40 days ago → old session 401 and fresh login 403; legacy no-exit-date rows use a fixed stored date (`updated_at`): recent → alumni window from the stored date, old → ended |
 | Session invalidation (review 2.4) | password change returns fresh token, old token 401, fresh token works; admin reset 401s the existing session, old password fails, reset password works with forced change |
 | Forced password change API gate (review 2.5) | temporary-password token gets 403 on dashboard/leaves/notifications, 200 on `/auth/me`; change-password unlocks dashboard and notifications |
 | Smaller hardening (review 2.6) | `csvCell` escapes `= + - @` text prefixes and keeps negative numbers numeric/quotes safely; short passwords rejected on user create/reset/self-change/employee login; 413 for >100 KB general JSON; unauthenticated >100 KB upload 401 before parsing; authenticated >100 KB document upload 201; CSP header contents; per-IP login limit blocks valid credentials and other emails (429); spoofed X-Forwarded-For ignored |
+| Owner protection (second review N1, N2, N3) | non-owner admin cannot reset/change/delete/disable an owner account or a second owner (403), owner login stays unchanged; non-owner admin cannot change an owner's login email or delete an owner-linked employee (403), owner can; last active owner cannot be deactivate/demoted/deleted/self-owner-removed (400); non-owner admin cannot change own employee link (400), demote/relink HR or change admin role, or grant HR/admin via user create or employee login creation (403); HR/non-owner admin cannot change HR/admin/owner employee status/exit date (403); last active owner cannot be resigned through the employee record (400); non-status fields remain editable |
+| Exit date + legacy access (N4) | Resigned create/update without exit_date rejected (400); CSV import rejects Resigned row without exit_date and persists exit_date for valid row; legacy Resigned rows with NULL exit_date use fixed stored dates: old `updated_at` ends access (401/403), recent `updated_at` gives a fixed 1-month window from that stored date (not today) |
+| Serving notice (N5) | Resigned employee with future exit date can check in and apply for leave (up to exit date); leave rejected after the exit date (400); payroll generation still excludes Resigned (Phase 3 item 3.3) |
+| Alumni UI & mark-paid (N6, N8) | Mark paid pays permitted processed payslips and skips own/HR/admin ones, reports `skipped` counts, leaves skipped rows Processed, owner then pays the rest; UI browser tests cover former-HR My Payslips and two-item menu |
+| Smaller issues (N9) | UI test runner fails in CI when `agent-browser` is missing (exit 1, FAIL); 30 failed logins from one address do not block valid office sign-ins; raised per-IP ceiling still blocks (429); browser tests cover My documents upload date and stale forced-password-change error clearing without reload |
+| Date independence (5.1) | Test dates derive from the current clock (leave week picks a free future Mon–Wed and creates/reuses a holiday; holidays/import dates follow the test year; seeded counts asserted by range); suite verified passing under simulated dates: 12 Jan 2027, 18 Jan 2027, 1 Jan 2027, weekend 16 Jan 2027, 1 Mar 2027, 16 Feb 2028 |
 | Misc | unknown `/api` route returns 404 JSON |
 
 ### Adding a check
@@ -72,7 +78,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (231 API checks)
+5. `npm test` (282 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -80,20 +86,24 @@ No database service or secrets are needed: everything runs against `node:sqlite`
 
 **Location:** `tests/ui/` · **Run:** `npm run test:ui` (after `npm run build`).
 
-These drive the built client in a real browser via the `agent-browser` CLI (served with the production Content-Security-Policy active). They are regression tests for the review fixes that the API suite cannot see; Phase 2 owner/alumni UI restrictions are enforced at the API level (API tests) and their client guards are simple route/button conditions listed in the manual QA checklist:
+These drive the built client in a real browser via the `agent-browser` CLI (served with the production Content-Security-Policy active). They cover the review UI fixes:
 
 | Test file | Covers | Checks |
 |---|---|---|
 | `tests/ui/employees-paging.test.mjs` | Item 1.1 — employee list paging: Next moves to page 2 and stays there in URL/UI; refresh on `?page=2` stays; Previous returns; `?page=99` clamps to last page and URL is corrected; changing a filter resets to page 1 | 12 |
 | `tests/ui/login-page.test.mjs` | Item 1.3 — production login page renders the form, hides the demo accounts panel, mentions no demo credentials | 3 |
 | `tests/ui/delete-dialog.test.mjs` | Item 1.5 (UI copy) — delete-employee confirmation warns that processed/paid or locked payroll blocks deletion and says to mark the employee Resigned; cancel closes without deleting | 4 |
+| `tests/ui/alumni-payroll.test.mjs` | N6 — former HR (resigned after exit date) sign-in lands on Payslips, sees My Payslips (not the register), two-item alumni menu, no permission error | 4 |
+| `tests/ui/profile-documents.test.mjs` | N9 — My documents shows the real upload date (`uploaded_at`, not “Uploaded —”); after changing a forced temp password the stale 403 error clears and documents reload without a page reload | 4 |
+
+Total: **27 UI checks across 5 files**.
 
 How they work (`tests/ui/helpers.mjs`):
 
-- Each test starts the built server (`node server/index.mjs`) on its own scratch port (4981/4983/4984) with a temporary database (`server/data/test-ui-*.db`), a test `JWT_SECRET` and `SEED_DEMO_DATA=1`; the scratch DB is deleted afterwards.
+- Each test starts the built server (`node server/index.mjs`) on its own scratch port (4981/4983/4984/4985/4986) with a temporary database (`server/data/test-ui-*.db`), a test `JWT_SECRET` and `SEED_DEMO_DATA=1`; the scratch DB is deleted afterwards.
 - The browser runs in a private `AGENT_BROWSER_SESSION` per test and is closed at the end.
 - Action commands spawn with ignored stdio (the launched browser inherits pipe handles otherwise); `eval` uses captured output and JSON parsing. A small `waitFor(expression)` poll helper avoids fixed sleeps for state assertions.
-- If `agent-browser` is not installed the scripts print `SKIP …` and exit 0, so they remain optional locally. On Windows the helper resolves the installed binary under `%APPDATA%\npm\node_modules\agent-browser\bin\`.
+- If `agent-browser` is not installed the scripts print `SKIP …` and exit 0 locally (N9: in CI — `CI`/`GITHUB_ACTIONS` set — they print `FAIL …` and exit 1 so CI cannot pass silently). On Windows the helper resolves the installed binary under `%APPDATA%\npm\node_modules\agent-browser\bin\`; `requireAgentBrowser(testFile)` in `helpers.mjs` implements the skip/fail rule.
 - The UI tests are **not yet part of `.github/workflows/ci.yml`** — wiring browser tests into CI is review item 5.2 (Phase 5).
 - Prerequisite for UI tests: run `npm run build` first so `client/dist` matches the code under test.
 
@@ -159,9 +169,10 @@ Use `npm run seed` before a manual pass to get consistent demo data. Reseed agai
 
 ## Known limitations of this test setup
 
-- Three browser regression tests cover the Phase 1 UI fixes (paging, production login page, delete dialog) via `agent-browser`, but they are not yet run in CI — review item 5.2 will add browser tests to CI. Other UI flows remain covered by the manual checklist above.
+- Five browser regression tests (27 checks) cover paging, production login page, delete dialog, alumni payroll view (N6) and Profile documents upload date / stale error clearing (N9) via `agent-browser`, but they are not yet run in CI — review item 5.2 will add browser tests to CI. Other UI flows remain covered by the manual checklist above.
 - The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
-- Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 30/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
+- Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 100/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
 - Note the per-IP login limit is exercised at the very end of the API suite (it temporarily blocks the test client's IP for logins).
+- **5.1 date simulations:** all API test dates are relative to `new Date()` (the seeded data moves with “today” too), so simulating a clock (for example by preloading a Date override into the test and server process) passes on 12 Jan 2027, 18 Jan 2027, 1 Jan 2027, a weekend (16 Jan 2027), 1 Mar 2027 and 16 Feb 2028. The leave tests pick a free future Mon–Wed week (avoiding seeded leave overlap), create/reuse a holiday on its Tuesday, and derive holiday/import months from the simulated year; seeded counts are asserted by healthy ranges instead of one exact number and the current-month attendance assertion no longer assumes more than 100 rows on the 1st.
 - Native date inputs in browser automation often need direct value dispatch; this affects automation tooling, not real users.
 - The design check script does not parse JSX; contrast checks cover `styles.css` only.

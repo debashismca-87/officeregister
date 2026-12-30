@@ -72,6 +72,9 @@ function validateEmployee(body) {
   if (data.exit_date && !isDateStr(data.exit_date)) errors.push('Exit date is not valid.');
   if (!EMPLOYMENT_TYPES.includes(data.employment_type)) errors.push('Employment type is invalid.');
   if (!EMPLOYEE_STATUSES.includes(data.status)) errors.push('Employee status is invalid.');
+  if (data.status === 'Resigned' && !data.exit_date) {
+    errors.push('An exit date is required when marking an employee as Resigned.');
+  }
   if (!Number.isFinite(data.monthly_salary) || data.monthly_salary < 0) {
     errors.push('Monthly salary must be a number of 0 or more.');
   }
@@ -220,8 +223,9 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
   const insertEmployee = db.prepare(
     `INSERT INTO employees
       (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
-       designation, joining_date, employment_type, status, monthly_salary, pf_enabled, esi_enabled, pt_enabled)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       designation, joining_date, employment_type, status, monthly_salary,
+       exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   if (valid.length > 0) {
@@ -244,6 +248,8 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
           data.employment_type,
           data.status,
           data.monthly_salary,
+          data.exit_date,
+          data.exit_reason,
           data.pf_enabled,
           data.esi_enabled,
           data.pt_enabled
@@ -304,6 +310,10 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
     loginRole = ROLES.includes(body.login_role) ? body.login_role : 'employee';
     if (loginRole === 'admin' && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Only an administrator can grant admin access.' });
+    }
+    // N2: only a company owner may grant HR or administrator portal roles.
+    if (['hr', 'admin'].includes(loginRole) && !req.user.isOwner) {
+      return res.status(403).json({ error: 'Only a company owner can grant HR or administrator portal access.' });
     }
     loginPassword = typeof body.login_password === 'string' ? body.login_password : '';
     if (loginPassword.length < 10) {
@@ -398,7 +408,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     .get(data.email, id);
   if (dupEmp) return res.status(409).json({ error: 'Another employee already uses this email address.' });
 
-  const linked = db.prepare('SELECT id, email, role FROM users WHERE employee_id = ?').get(id);
+  const linked = db.prepare('SELECT id, email, role, is_owner, active FROM users WHERE employee_id = ?').get(id);
 
   // Owner decision Q1: nobody changes their own salary/statutory flags; pay changes for
   // HR/administrator employees require a company owner.
@@ -418,11 +428,39 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     }
   }
 
+  // N3: only a company owner may change the status or exit date of an HR/administrator employee,
+  // and the last active company owner must never be resigned through the employee record.
+  const statusOrExitChanged =
+    data.status !== existing.status || (existing.exit_date || '') !== (data.exit_date || '');
+  if (statusOrExitChanged && linked && ['admin', 'hr'].includes(linked.role) && !req.user.isOwner) {
+    return res.status(403).json({
+      error: 'Only a company owner can change the status or exit date of an HR or administrator employee.'
+    });
+  }
+  if (
+    linked &&
+    linked.is_owner &&
+    linked.active &&
+    data.status === 'Resigned' &&
+    (existing.status !== 'Resigned' || (existing.exit_date || '') !== (data.exit_date || ''))
+  ) {
+    const otherActiveOwners = db
+      .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
+      .get(linked.id).c;
+    if (otherActiveOwners === 0) {
+      return res.status(400).json({ error: 'At least one active company owner is required.' });
+    }
+  }
+
   // The linked login email is only synced when the employee's own email changes. (Comparing the
   // login email to the employee email would rewrite logins that intentionally differ, e.g. hr@….)
   const employeeEmailChanged = existing.email.toLowerCase() !== data.email.toLowerCase();
 
   if (linked && employeeEmailChanged) {
+    // N1: only a company owner may change a company owner's login email (even via an admin caller).
+    if (linked.is_owner && !req.user.isOwner) {
+      return res.status(403).json({ error: "Only a company owner can change a company owner's login email." });
+    }
     if (linked.role === 'admin' && req.user.role !== 'admin') {
       return res.status(403).json({ error: "Only an administrator can change an administrator's login email." });
     }
@@ -529,9 +567,25 @@ router.delete('/:id', requireRole('admin'), (req, res) => {
 
   // The record's linked portal account must not be the caller's own login; deleting the employee
   // would cascade-delete the signed-in admin's user row and bypass the user self-delete guard.
-  const linkedAccount = db.prepare('SELECT id FROM users WHERE employee_id = ?').get(id);
+  const linkedAccount = db.prepare('SELECT id, is_owner, active FROM users WHERE employee_id = ?').get(id);
   if (linkedAccount && linkedAccount.id === req.user.id) {
     return res.status(400).json({ error: 'You cannot delete your own account through the employee record.' });
+  }
+
+  // N1: deleting the employee removes its linked login, so only a company owner may delete an
+  // employee linked to a company owner, and the last active owner must never be removed.
+  if (linkedAccount && linkedAccount.is_owner) {
+    if (!req.user.isOwner) {
+      return res.status(403).json({ error: 'Only a company owner can delete an employee linked to a company owner.' });
+    }
+    if (linkedAccount.active) {
+      const otherActiveOwners = db
+        .prepare('SELECT COUNT(*) AS c FROM users WHERE is_owner = 1 AND active = 1 AND id != ?')
+        .get(linkedAccount.id).c;
+      if (otherActiveOwners === 0) {
+        return res.status(400).json({ error: 'At least one active company owner is required.' });
+      }
+    }
   }
 
   // Protect payroll history: deleting the employee cascades payroll rows, so refuse when any

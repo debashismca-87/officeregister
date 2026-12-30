@@ -388,6 +388,7 @@ export default function EmployeeForm({ mode }) {
                     type="date"
                     value={form.exit_date}
                     onChange={update('exit_date')}
+                    required={form.status === 'Resigned'}
                   />
                 </Field>
                 <Field label="Exit reason" htmlFor="exit_reason">

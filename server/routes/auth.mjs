@@ -15,7 +15,7 @@ const router = Router();
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 10;
-const LOGIN_IP_MAX_FAILURES = 30;
+const LOGIN_IP_MAX_FAILURES = 100;
 const loginAttempts = new Map();
 const ipAttempts = new Map();
 

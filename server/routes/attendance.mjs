@@ -13,7 +13,8 @@ import {
   monthOf,
   str,
   timeNow,
-  todayStr
+  todayStr,
+  isEmployedOn
 } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
 
@@ -121,10 +122,10 @@ router.post('/check-in', (req, res) => {
   }
   const today = todayStr();
 
-  const employee = db.prepare('SELECT status FROM employees WHERE id = ?').get(employeeId);
+  const employee = db.prepare('SELECT status, exit_date FROM employees WHERE id = ?').get(employeeId);
   if (!employee) return res.status(400).json({ error: 'Your employee profile could not be found.' });
-  if (employee.status === 'Resigned') {
-    return res.status(400).json({ error: 'Your employee record is marked as resigned.' });
+  if (!isEmployedOn(employee, today)) {
+    return res.status(400).json({ error: 'Your employment has ended. Check-in is only available up to and including your exit date.' });
   }
 
   const onLeave = db

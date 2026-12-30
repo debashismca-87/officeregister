@@ -1,16 +1,13 @@
 import {
-  agentBrowserAvailable,
   createBrowser,
+  requireAgentBrowser,
   scratchDbPath,
   startTestServer
 } from './helpers.mjs';
 
 // Regression test for review item 1.3: the production login page must not show demo accounts.
 
-if (!agentBrowserAvailable()) {
-  console.log('SKIP  agent-browser is not installed; UI test tests/ui/login-page.test.mjs was skipped.');
-  process.exit(0);
-}
+requireAgentBrowser('tests/ui/login-page.test.mjs');
 
 const port = 4983;
 const dbPath = scratchDbPath('ui-login-page');

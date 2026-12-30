@@ -1,6 +1,6 @@
 import {
-  agentBrowserAvailable,
   createBrowser,
+  requireAgentBrowser,
   scratchDbPath,
   startTestServer
 } from './helpers.mjs';
@@ -9,10 +9,7 @@ import {
 // explain that employees with processed/paid or locked-month payroll cannot be deleted and
 // should be marked Resigned instead.
 
-if (!agentBrowserAvailable()) {
-  console.log('SKIP  agent-browser is not installed; UI test tests/ui/delete-dialog.test.mjs was skipped.');
-  process.exit(0);
-}
+requireAgentBrowser('tests/ui/delete-dialog.test.mjs');
 
 const port = 4984;
 const dbPath = scratchDbPath('ui-delete-dialog');

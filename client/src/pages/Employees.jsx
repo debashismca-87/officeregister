@@ -460,6 +460,8 @@ function ImportEmployeesModal({ onClose, onImported }) {
         'joining_date',
         'employment_type',
         'status',
+        'exit_date',
+        'exit_reason',
         'monthly_salary',
         'gender',
         'dob',
@@ -476,6 +478,8 @@ function ImportEmployeesModal({ onClose, onImported }) {
           '2027-01-04',
           'Full-time',
           'Active',
+          '',
+          '',
           '48000',
           'Male',
           '1998-05-10',
@@ -522,7 +526,7 @@ function ImportEmployeesModal({ onClose, onImported }) {
             Required columns: <strong>first_name</strong>, <strong>last_name</strong>, <strong>email</strong>,{' '}
             <strong>department</strong> (name or code), <strong>designation</strong>, <strong>joining_date</strong>{' '}
             (YYYY-MM-DD) and <strong>monthly_salary</strong>. Optional: phone, employment_type, status, gender, dob,
-            address.
+            address, exit_date, exit_reason (exit_date is required when status is Resigned).
           </p>
           <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={downloadTemplate}>

@@ -16,7 +16,8 @@ import {
   isDateStr,
   nowStamp,
   str,
-  todayStr
+  todayStr,
+  isEmployedOn
 } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
 import { managerUserIds, notifyUsers, userForEmployee } from '../notify.mjs';
@@ -91,11 +92,11 @@ router.post('/', (req, res) => {
   }
 
   const employee = db
-    .prepare('SELECT id, first_name, last_name, status FROM employees WHERE id = ?')
+    .prepare('SELECT id, first_name, last_name, status, exit_date FROM employees WHERE id = ?')
     .get(employeeId);
   if (!employee) return res.status(404).json({ error: 'Employee not found.' });
-  if (employee.status === 'Resigned') {
-    return res.status(400).json({ error: 'Leave cannot be applied for a resigned employee.' });
+  if (!isEmployedOn(employee)) {
+    return res.status(400).json({ error: 'Leave cannot be applied for an employee whose employment has ended.' });
   }
 
   const leaveType = str(body.leave_type);

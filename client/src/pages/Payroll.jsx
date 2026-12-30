@@ -21,7 +21,8 @@ import { currentMonth, downloadCsv, formatCurrency, formatDate, formatMonth } fr
 
 export default function Payroll() {
   const { user } = useAuth();
-  if (user.role === 'employee') return <MyPayslips />;
+  // N6: exited staff (any prior role, incl. former HR/admins) always see their own payslips.
+  if (user.employmentAccess === 'alumni' || user.role === 'employee') return <MyPayslips />;
   return <PayrollRegister />;
 }
 
@@ -173,16 +174,15 @@ function PayrollRegister() {
       ? 'You cannot change your own payslip'
       : 'Company owner approval required for HR/administrator payslips';
   const processedRows = data ? data.rows.filter((row) => row.status === 'Processed') : [];
-  const ownsProcessed = processedRows.some(
-    (row) => user.employeeId != null && row.employee_id === user.employeeId
+  // N8: Mark paid processes the permitted payslips and skips protected ones (own payslip, or
+  // HR/administrator payslips unless a company owner); show what will be skipped.
+  const protectedProcessed = processedRows.filter(
+    (row) =>
+      (user.employeeId != null && row.employee_id === user.employeeId) ||
+      (!user.isOwner && (row.portal_role === 'admin' || row.portal_role === 'hr'))
   );
-  const staffProcessed = processedRows.some(
-    (row) => row.portal_role === 'admin' || row.portal_role === 'hr'
-  );
-  const markPaidBlocked = ownsProcessed || (!user.isOwner && staffProcessed);
-  const markPaidHint = ownsProcessed
-    ? 'You cannot mark your own payslip as paid'
-    : 'Processed payslips for HR or administrators require a company owner';
+  const markPaidWillSkip = protectedProcessed.length > 0;
+  const markPaidSkipHint = `Mark permitted processed payslips paid; ${protectedProcessed.length} payslip${protectedProcessed.length === 1 ? '' : 's'} you are not allowed to pay will be skipped`;
 
   let metrics = [];
   if (data) {
@@ -242,7 +242,7 @@ function PayrollRegister() {
     'mark-paid': {
       title: `Mark payslips paid · ${formatMonth(month)}`,
       message: data
-        ? `Mark all ${data.totals.processed} processed payslip${data.totals.processed === 1 ? '' : 's'} for ${formatMonth(month)} as Paid with today's payment date? Draft payslips are left unchanged.`
+        ? `Mark the permitted processed payslip${data.totals.processed === 1 ? '' : 's'} for ${formatMonth(month)} as Paid with today's payment date? ${markPaidWillSkip ? `${protectedProcessed.length} payslip${protectedProcessed.length === 1 ? '' : 's'} you are not allowed to pay (your own payslip, or HR/administrator payslips without a company owner) will be skipped. ` : ''}Draft payslips are left unchanged.`
         : '',
       confirmLabel: 'Mark paid',
       tone: 'primary'
@@ -279,11 +279,8 @@ function PayrollRegister() {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => {
-                  if (!markPaidBlocked) setConfirmAction('mark-paid');
-                }}
-                disabled={markPaidBlocked}
-                title={markPaidBlocked ? markPaidHint : 'Mark all processed payslips paid'}
+                onClick={() => setConfirmAction('mark-paid')}
+                title={markPaidWillSkip ? markPaidSkipHint : 'Mark processed payslips paid'}
               >
                 <CheckCheck size={16} aria-hidden="true" /> Mark paid ({data.totals.processed})
               </button>

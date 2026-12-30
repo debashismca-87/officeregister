@@ -11,27 +11,36 @@ export function addMonthsClamped(dateStr, months) {
 }
 
 /**
- * Employment access state for a portal user linked to an employee (owner decision Q2):
+ * Employment access state for a portal user linked to an employee (owner decision Q2 + N4):
  *  - active  : full portal access. Resigned employees keep this through their exit date.
  *  - alumni  : employment ended; read-only access for payslips and formal documents only,
- *              for one calendar month after the exit date (or from today when no exit date).
+ *              for one calendar month after the exit date. Legacy Resigned rows without an
+ *              exit date use a fixed stored date from the record (last-updated date, then
+ *              joining date) — never today — so the window cannot renew indefinitely.
  *  - ended   : no portal access at all (login refused, existing sessions rejected).
  */
 export function getEmploymentAccess(employeeId) {
   if (!employeeId) return { state: 'active', accessEndsAt: null };
-  const employee = db.prepare('SELECT status, exit_date FROM employees WHERE id = ?').get(employeeId);
+  const employee = db
+    .prepare('SELECT status, exit_date, updated_at, joining_date FROM employees WHERE id = ?')
+    .get(employeeId);
   if (!employee) return { state: 'active', accessEndsAt: null };
   if (employee.status !== 'Resigned') return { state: 'active', accessEndsAt: null };
 
   const today = todayStr();
-  if (!employee.exit_date) {
-    // No exit date: operational access ends immediately; the read-only window runs one month.
-    return { state: 'alumni', accessEndsAt: addMonthsClamped(today, 1) };
+  let exitDate = employee.exit_date;
+  if (!exitDate) {
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    const storedUpdated = String(employee.updated_at || '').slice(0, 10);
+    const storedJoining = String(employee.joining_date || '').slice(0, 10);
+    if (dateRe.test(storedUpdated)) exitDate = storedUpdated;
+    else if (dateRe.test(storedJoining)) exitDate = storedJoining;
+    else return { state: 'ended', accessEndsAt: null };
   }
-  if (today <= employee.exit_date) {
+  if (today <= exitDate) {
     return { state: 'active', accessEndsAt: null };
   }
-  const graceUntil = addMonthsClamped(employee.exit_date, 1);
+  const graceUntil = addMonthsClamped(exitDate, 1);
   if (today <= graceUntil) {
     return { state: 'alumni', accessEndsAt: graceUntil };
   }

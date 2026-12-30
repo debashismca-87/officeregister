@@ -54,18 +54,18 @@ JWT tokens last 12 hours. Changing `JWT_SECRET` invalidates all tokens. If a use
 
 ### "Too many failed sign-in attempts…" (HTTP 429)
 
-The login endpoint allows **10 failed attempts per email + IP** and **30 failed attempts per IP across all accounts**, per 15 minutes (in-memory). Wait 15 minutes, fix the password, or restart the API process (the counter is in memory) — for test/demo environments that is acceptable. If you run behind a reverse proxy set `TRUST_PROXY` (hop count or proxy IP/CIDR) so the real client IP is used; when unset, `X-Forwarded-For` is ignored to prevent spoofing.
+The login endpoint allows **10 failed attempts per email + IP** and **100 failed attempts per IP across all accounts**, per 15 minutes (in-memory). The per-IP ceiling is high intentionally (raised from 30 — N9) because staff in one office often share a NAT address; 30 failures no longer block valid sign-ins, but after 100 failures the address is blocked. Wait 15 minutes, fix the password, or restart the API process (the counter is in memory) — for test/demo environments that is acceptable. If you run behind a reverse proxy set `TRUST_PROXY` (hop count or proxy IP/CIDR) so the real client IP is used; when unset, `X-Forwarded-For` is ignored to prevent spoofing.
 
 ### First sign-in lands on Profile and other pages redirect there / API returns 403
 
-By design: accounts created by an admin/HR (or whose password was reset) have `must_change_password = 1`. The user must set a new password (≥ 10 characters) on **Profile** once. The API returns **403 for every endpoint except `GET /auth/me` and `POST /auth/change-password`** until then (the notification bell ignores that 403 quietly), and the SPA redirects to Profile. After saving, the flag clears, the session receives a fresh token, and normal navigation resumes.
+By design: accounts created by an admin/HR (or whose password was reset) have `must_change_password = 1`. The user must set a new password (≥ 10 characters) on **Profile** once. The API returns **403 for every endpoint except `GET /auth/me` and `POST /auth/change-password`** until then (the notification bell ignores that 403 quietly), and the SPA redirects to Profile. After saving, the flag clears, the session receives a fresh token, and normal navigation resumes. While the temporary password is active, Profile's My documents panel shows the 403 message; after the password change it automatically re-fetches and the stale message disappears without a reload (N9).
 
 ### A user cannot see pages after login ("dashboard" only) or gets 403 on API calls
 
 - Role restrictions are enforced both in the UI (`RoleGate`) and the API (`requireRole`). Admin-only: Portal users, payroll unlock, deleting employees/departments. Admin/HR-only: Employees, Onboarding, Departments, Holidays management, Reports/Activity.
 - Employee accounts that are not linked to an employee profile cannot use attendance/leave self-service; link them under **Portal users → Edit → Linked employee**.
-- **Company owner rules:** reviewing your own leave, editing/deleting/marking paid your own payslip, or changing your own salary/statutory flags returns 403. Leave requests and payslip/pay changes for HR or administrator employees require a company owner (`is_owner`; seeded admin and `create-admin` accounts are owners). Only an owner can grant/remove owner status.
-- **Resigned employees (alumni):** after the exit date (or immediately when no exit date is set) only `GET /auth/me`, password change, `GET /payroll/mine`, own employee record and own documents/downloads work for one calendar month; everything else returns 403 and the client routes to Payslips/Profile. After the window ends, old sessions get 401 and login is refused 403.
+- **Company owner rules (Q1 + N1/N2/N3):** reviewing your own leave, editing/deleting your own payslip, or changing your own salary/statutory flags returns 403. Leave requests and payslip edits/deletes/salary changes for HR or administrator employees require a company owner (`is_owner`; seeded admin and `create-admin` accounts are owners). Only an owner may change or delete an owner account (403 `"Only a company owner can change/delete a company owner's account."`), grant HR/Admin roles (403), change an HR/Admin account's role or employee link (403), or change status/exit date for an HR/Admin employee (403). Nobody can change their own employee link (400 `"You cannot change your own employee link."`). At least one active company owner must remain (400 `"At least one active company owner is required."`). Only an owner can grant/remove owner status. **Mark paid (N8)** no longer returns 403 for the whole month: it pays the permitted payslips, skips protected ones and reports `skipped`.
+- **Resigned employees (alumni):** after the exit date only `GET /auth/me`, password change, `GET /payroll/mine`, own employee record and own documents/downloads work for one calendar month; everything else returns 403 and the client routes to Payslips/Profile (for any prior role — former HR/admins get My Payslips and the two-item menu). After the window ends, old sessions get 401 and login is refused 403. Marking an employee Resigned without an exit date is rejected (400 `"An exit date is required when marking an employee as Resigned."`) and CSV import rows for Resigned employees without `exit_date` are skipped. Legacy Resigned rows without an exit date use a fixed stored date (`updated_at`, then `joining_date`), never today, so the window does not renew forever.
 
 ### Password reset seems to log the user out / asks for a new password again
 
@@ -91,7 +91,7 @@ SQLite allows one writer at a time. This can occur if another process holds a wr
 The import endpoint validates every row and returns `{created, skipped, errors: [{row, email, message}]}` where `row` is the CSV line number (header = row 1, first data row = row 2).
 
 Common reasons:
-- **Employees import:** missing first name/last name/email/department/designation/joining date/salary; invalid email; invalid dates (use `YYYY-MM-DD`); unknown department (use department name or code from the template); salary not a number ≥ 0; duplicate email already in the database or earlier in the same file; `employment_type` not one of `Full-time`, `Part-time`, `Contract`, `Intern`; `status` not one of `Active`, `On Leave`, `Resigned`.
+- **Employees import:** missing first name/last name/email/department/designation/joining date/salary; invalid email; invalid dates (use `YYYY-MM-DD`); unknown department (use department name or code from the template); salary not a number ≥ 0; duplicate email already in the database or earlier in the same file; `employment_type` not one of `Full-time`, `Part-time`, `Contract`, `Intern`; `status` not one of `Active`, `On Leave`, `Resigned`. **N4:** a row with `status` = `Resigned` and no `exit_date` is rejected with `"An exit date is required when marking an employee as Resigned."`; include `exit_date` (and optional `exit_reason`) in the file to import resigned employees — those columns are now in the template.
 - **Holidays import:** invalid date; missing name; duplicate date; `type` defaults to `Public Holiday` if not one of the three allowed values (note: holiday type is lenient, date/name are strict).
 - The file must be a CSV with a header row; download the template from the import modal to see exact columns.
 
@@ -110,7 +110,7 @@ Common reasons:
 - `Payslip status cannot move backwards.` — workflow is Draft → Processed → Paid only.
 - `Only draft payslips can be deleted.` — mark-paid or processing happened first.
 - `Generate` while locked is blocked; unlock first.
-- **403** — you cannot edit/delete your own payslip, or you are editing/processing/marking paid a payslip belonging to an HR or administrator employee and you are not a company owner. The buttons are disabled with an explanatory tooltip in the UI; the API enforces the same rule (including bulk mark-paid, where nothing is updated on refusal).
+- **403** — you cannot edit/delete your own payslip, or you are editing/deleting a payslip belonging to an HR or administrator employee and you are not a company owner. The buttons are disabled with an explanatory tooltip in the UI; the API enforces the same rule. **Mark paid** is different (N8): instead of failing the whole month, it pays the permitted processed payslips, skips your own and (unless you are a company owner) HR/administrator payslips, and the response toast reports how many were skipped.
 
 ### Attendance check-in/check-out rejected
 
@@ -118,7 +118,7 @@ Common reasons:
 - `Check in before checking out.` — no check-in record for today.
 - `You are on approved leave today.` — check-in is blocked while an approved leave covers today; the attendance record is already marked for you by the approval.
 - `Your portal account is not linked to an employee profile.` — link the user to an employee under Portal users.
-- `Your employee record is marked as resigned.` — resigned employees cannot check in. (A resigned employee after their exit date is also limited to payslips/documents — see the company owner/resigned access section above.)
+- `Your employment has ended. Check-in is only available up to and including your exit date.` — the employee is Resigned and today is after their exit date. Resigned staff serving notice (exit date today or later) **can** check in up to and including their exit date (N5).
 
 ### Leave request rejected
 
@@ -136,6 +136,7 @@ Common reasons:
 - Employee deletion is **admin-only**; HR receives 403.
 - **409** — the employee has processed or paid payslips, or payslips in a locked month. Deleting would destroy payroll history, so mark the employee **Resigned** instead (employees with only Draft payslips in an unlocked month, or no payroll history at all, can still be deleted).
 - **400** — the employee is linked to the signed-in admin's own portal account ("You cannot delete your own account through the employee record."). Unlink the account first or use another admin.
+- **403** — the employee is linked to a company owner and you are not a company owner (N1); a user account owned by a company owner can only be changed/deleted by another owner; changing an HR/Admin account's role/employee link or granting HR/Admin roles is owner-only (N2); changing status/exit date for an HR/Admin employee is owner-only (N3); resigning the last active owner is refused (400).
 - A department cannot be deleted while any employee (including resigned ones) still references it — reassign those employees first. This is enforced in `server/routes/departments.mjs`.
 
 ## Frontend and browser

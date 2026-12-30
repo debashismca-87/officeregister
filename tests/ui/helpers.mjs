@@ -113,6 +113,20 @@ export function agentBrowserAvailable() {
   }
 }
 
+/**
+ * N9: if agent-browser is missing, skip locally but fail in CI (so CI cannot pass silently).
+ */
+export function requireAgentBrowser(testFile) {
+  if (agentBrowserAvailable()) return;
+  const inCi = Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
+  if (inCi) {
+    console.error(`FAIL  agent-browser is not installed; UI test ${testFile} cannot run in CI.`);
+    process.exit(1);
+  }
+  console.log(`SKIP  agent-browser is not installed; UI test ${testFile} was skipped.`);
+  process.exit(0);
+}
+
 // Note: `agent-browser --version` exits cleanly; it does not launch a browser daemon.
 
 /** Creates a small agent-browser driver bound to its own named browser session. */

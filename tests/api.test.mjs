@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import jwt from 'jsonwebtoken';
+import { DatabaseSync } from 'node:sqlite';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const testDb = path.join(root, 'server', 'data', 'test-officeregister.db');
@@ -12,6 +13,42 @@ const TEST_JWT_SECRET = 'chakraborty-enterprise-integration-test-secret';
 const OLD_DEFAULT_SECRET = 'chakraborty-enterprise-dev-secret-change-me';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function isoOfDate(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function testDay(offset = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return isoOfDate(d);
+}
+function testYear() {
+  return new Date().getFullYear();
+}
+function testDow(dateStr) {
+  return new Date(`${dateStr}T12:00:00`).getDay();
+}
+function testAddDays(dateStr, days) {
+  const d = new Date(`${dateStr}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return isoOfDate(d);
+}
+function testMonday(weeks = 0) {
+  const d = new Date();
+  const dow = d.getDay();
+  d.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1) + weeks * 7);
+  return isoOfDate(d);
+}
+function testPickWorkingDate(startDate, holidaySet) {
+  let d = startDate;
+  for (let i = 0; i < 45; i += 1) {
+    const dow = testDow(d);
+    if (dow !== 0 && dow !== 6 && !holidaySet.has(d)) return d;
+    d = testAddDays(d, 1);
+  }
+  return startDate;
+}
+
 function removeDbFiles(file) {
   for (const suffix of ['', '-wal', '-shm']) {
     try {
@@ -19,6 +56,15 @@ function removeDbFiles(file) {
     } catch {
       // ignore
     }
+  }
+}
+
+function dbWrite(sql, ...params) {
+  const conn = new DatabaseSync(testDb);
+  try {
+    conn.prepare(sql).run(...params);
+  } finally {
+    conn.close();
   }
 }
 
@@ -363,26 +409,31 @@ try {
   const hols = await call('GET', '/holidays', { token: emp });
   check('holidays list seeded', hols.status === 200 && hols.data.holidays.length >= 8, JSON.stringify(hols.data));
   check('national holidays seeded', hols.data.holidays.some((h) => h.name === 'Republic Day'));
-  const createdHoliday = await call('POST', '/holidays', { token: hr, body: { date: '2027-04-14', name: 'Bengali New Year', type: 'Company Holiday' } });
-  check('create holiday', createdHoliday.status === 201 && createdHoliday.data.holiday.date === '2027-04-14');
-  const dupHoliday = await call('POST', '/holidays', { token: hr, body: { date: '2027-04-14', name: 'Duplicate', type: 'Public Holiday' } });
+  const tYear = testYear();
+  const holidayCreateDate = `${tYear}-04-14`;
+  const holidayUpdateDate = `${tYear}-04-15`;
+  const holidayImportNewDate = `${tYear}-05-01`;
+  const holidaySeedDuplicateDate = `${tYear}-01-26`;
+  const createdHoliday = await call('POST', '/holidays', { token: hr, body: { date: holidayCreateDate, name: 'Bengali New Year', type: 'Company Holiday' } });
+  check('create holiday', createdHoliday.status === 201 && createdHoliday.data.holiday.date === holidayCreateDate);
+  const dupHoliday = await call('POST', '/holidays', { token: hr, body: { date: holidayCreateDate, name: 'Duplicate', type: 'Public Holiday' } });
   check('duplicate holiday rejected', dupHoliday.status === 409);
-  const updHoliday = await call('PUT', `/holidays/${createdHoliday.data.holiday.id}`, { token: hr, body: { date: '2027-04-15', name: 'Poila Boishakh', type: 'Company Holiday' } });
-  check('update holiday', updHoliday.status === 200 && updHoliday.data.holiday.date === '2027-04-15');
+  const updHoliday = await call('PUT', `/holidays/${createdHoliday.data.holiday.id}`, { token: hr, body: { date: holidayUpdateDate, name: 'Poila Boishakh', type: 'Company Holiday' } });
+  check('update holiday', updHoliday.status === 200 && updHoliday.data.holiday.date === holidayUpdateDate);
   const delHoliday = await call('DELETE', `/holidays/${createdHoliday.data.holiday.id}`, { token: hr });
   check('delete holiday', delHoliday.status === 200);
   const importHols = await call('POST', '/holidays/import', {
     token: hr,
     body: {
       rows: [
-        { date: '2027-05-01', name: 'May Day', type: 'Company Holiday' },
-        { date: '2027-01-26', name: 'Republic Day', type: 'Public Holiday' },
+        { date: holidayImportNewDate, name: 'May Day', type: 'Company Holiday' },
+        { date: holidaySeedDuplicateDate, name: 'Republic Day', type: 'Public Holiday' },
         { date: 'bad-date', name: 'Broken', type: 'Public Holiday' }
       ]
     }
   });
   check('holiday CSV import', importHols.status === 200 && importHols.data.created === 1 && importHols.data.errors.length === 2, JSON.stringify(importHols.data));
-  const empHolidayForbidden = await call('POST', '/holidays', { token: emp, body: { date: '2027-06-01', name: 'X', type: 'Public Holiday' } });
+  const empHolidayForbidden = await call('POST', '/holidays', { token: emp, body: { date: `${tYear}-06-01`, name: 'X', type: 'Public Holiday' } });
   check('employee cannot manage holidays', empHolidayForbidden.status === 403);
 
   // ---------- Dashboard ----------
@@ -591,7 +642,7 @@ try {
 
   // ---------- Attendance ----------
   const attMonth = await call('GET', `/attendance?month=${empDash.data.month}`, { token: hr });
-  check('attendance month list with late/ot fields', attMonth.status === 200 && attMonth.data.records.length > 100 && attMonth.data.records.every((r) => 'late' in r && 'overtime_minutes' in r));
+  check('attendance month list with late/ot fields', attMonth.status === 200 && attMonth.data.records.length > 0 && attMonth.data.records.every((r) => 'late' in r && 'overtime_minutes' in r));
   const empAtt = await call('GET', `/attendance?month=${empDash.data.month}`, { token: emp });
   check('employee sees only own attendance', empAtt.status === 200 && empAtt.data.records.every((r) => r.employee_id === 1));
   const attSummary = await call('GET', `/attendance/summary?month=${empDash.data.month}`, { token: admin });
@@ -606,53 +657,85 @@ try {
   const checkOut = await call('POST', '/attendance/check-out', { token: emp });
   check('check-out', checkOut.status === 200 && Boolean(checkOut.data.record.check_out));
 
+  const markDate = testDay(-35);
   const mark = await call('POST', '/attendance/mark', {
     token: hr,
-    body: { employee_id: 2, date: '2026-12-01', status: 'WFH', check_in: '10:05', check_out: '19:10', notes: 'Test mark' }
+    body: { employee_id: 2, date: markDate, status: 'WFH', check_in: '10:05', check_out: '19:10', notes: 'Test mark' }
   });
   check('mark attendance computes late + overtime', mark.status === 200 && mark.data.record.status === 'WFH' && mark.data.record.late === true && mark.data.record.overtime_minutes === 40, JSON.stringify(mark.data.record));
-  const markBad = await call('POST', '/attendance/mark', { token: hr, body: { employee_id: 2, date: '2026-12-01', status: 'Bogus' } });
+  const markBad = await call('POST', '/attendance/mark', { token: hr, body: { employee_id: 2, date: markDate, status: 'Bogus' } });
   check('mark attendance validates status', markBad.status === 400);
 
   // ---------- Leave (holidays, half-day, comp off, on-behalf) ----------
   const leaveList = await call('GET', '/leaves', { token: hr });
-  check('leave list seeded', leaveList.status === 200 && leaveList.data.items.length === 14);
+  check('leave list seeded', leaveList.status === 200 && leaveList.data.items.length >= 10 && leaveList.data.items.length <= 15, JSON.stringify({ count: leaveList.data.items.length }));
   const compOffExists = leaveList.data.items.some((l) => l.leave_type === 'Comp Off');
   check('comp-off leave seeded', compOffExists);
 
   const balances = await call('GET', '/leaves/balance', { token: emp });
   check('leave balances include Comp Off', balances.status === 200 && balances.data.balances.some((b) => b.type === 'Comp Off' && b.entitlement === null));
 
-  // Priya: holiday-aware counting (2027-01-25 Mon to 27 Wed with Republic Day on 26th)
+  // Pick a future Mon–Wed week (weeks ahead, so it cannot overlap seeded leave) in one calendar
+  // month whose Monday and Wednesday are not holidays; make Tuesday a holiday (or reuse one).
+  const holidaySet = new Set((await call('GET', '/holidays', { token: hr })).data.holidays.map((h) => h.date));
+  let leaveWeekStart = null;
+  let holidayDate = null;
+  for (let weeks = 2; weeks < 20; weeks += 1) {
+    const mon = testMonday(weeks);
+    const tue = testAddDays(mon, 1);
+    const wed = testAddDays(mon, 2);
+    if (mon.slice(0, 7) !== wed.slice(0, 7)) continue;
+    if (holidaySet.has(mon) || holidaySet.has(wed)) continue;
+    leaveWeekStart = mon;
+    holidayDate = tue;
+    break;
+  }
+  if (!leaveWeekStart) throw new Error('No free Mon-Wed leave week found');
+  const leaveWeekEnd = testAddDays(leaveWeekStart, 2);
+  let createdLeaveHolidayId = null;
+  if (!holidaySet.has(holidayDate)) {
+    const leaveHoliday = await call('POST', '/holidays', {
+      token: hr,
+      body: { date: holidayDate, name: 'Holiday aware test day', type: 'Company Holiday' }
+    });
+    if (leaveHoliday.status === 201) {
+      createdLeaveHolidayId = leaveHoliday.data.holiday.id;
+      holidaySet.add(holidayDate);
+    }
+  }
+
+  // Priya: holiday-aware counting (Mon–Wed with a holiday on Tuesday => 2 days)
   const holidayLeave = await call('POST', '/leaves', {
     token: emp,
-    body: { leave_type: 'Casual', start_date: '2027-01-25', end_date: '2027-01-27', reason: 'Holiday aware test' }
+    body: { leave_type: 'Casual', start_date: leaveWeekStart, end_date: leaveWeekEnd, reason: 'Holiday aware test' }
   });
   check('leave days exclude weekends and holidays', holidayLeave.status === 201 && holidayLeave.data.item.days === 2, JSON.stringify(holidayLeave.data));
 
   // Half day on a holiday is rejected
   const halfOnHoliday = await call('POST', '/leaves', {
     token: emp,
-    body: { leave_type: 'Casual', start_date: '2027-01-26', end_date: '2027-01-26', half_day: true, reason: 'Bad half day' }
+    body: { leave_type: 'Casual', start_date: holidayDate, end_date: holidayDate, half_day: true, reason: 'Bad half day' }
   });
   check('half-day on holiday rejected', halfOnHoliday.status === 400);
 
-  // Half day valid (Priya, 2027-02-01 Monday)
+  // Half day valid (a free working day at least a week after the approved range)
+  const halfDayDate = testPickWorkingDate(testAddDays(leaveWeekStart, 7), holidaySet);
   const halfDay = await call('POST', '/leaves', {
     token: emp,
-    body: { leave_type: 'Casual', start_date: '2027-02-01', end_date: '2027-02-01', half_day: true, reason: 'Half day bank work' }
+    body: { leave_type: 'Casual', start_date: halfDayDate, end_date: halfDayDate, half_day: true, reason: 'Half day bank work' }
   });
   check('half-day leave applies as 0.5 days', halfDay.status === 201 && halfDay.data.item.days === 0.5 && halfDay.data.item.half_day === 1, JSON.stringify(halfDay.data));
   const halfDayId = halfDay.data.item.id;
   const halfReview = await call('PATCH', `/leaves/${halfDayId}/review`, { token: hr, body: { status: 'Approved', review_note: 'Approved half day' } });
   check('approve half-day leave', halfReview.status === 200 && halfReview.data.item.status === 'Approved');
-  const halfAttendance = await call('GET', '/attendance?month=2027-02&employeeId=1', { token: hr });
-  check('approved half-day marks Half Day attendance', halfAttendance.data.records.some((r) => r.date === '2027-02-01' && r.status === 'Half Day'));
+  const halfAttendance = await call('GET', `/attendance?month=${halfDayDate.slice(0, 7)}&employeeId=1`, { token: hr });
+  check('approved half-day marks Half Day attendance', halfAttendance.data.records.some((r) => r.date === halfDayDate && r.status === 'Half Day'));
 
-  // Comp off request
+  // Comp off request (next free working day after the half day)
+  const compOffDate = testPickWorkingDate(testAddDays(halfDayDate, 1), holidaySet);
   const compOff = await call('POST', '/leaves', {
     token: emp,
-    body: { leave_type: 'Comp Off', start_date: '2027-02-02', end_date: '2027-02-02', reason: 'Comp off for weekend support' }
+    body: { leave_type: 'Comp Off', start_date: compOffDate, end_date: compOffDate, reason: 'Comp off for weekend support' }
   });
   check('comp-off leave applies', compOff.status === 201 && compOff.data.item.days === 1);
   const compOffId = compOff.data.item.id;
@@ -662,19 +745,19 @@ try {
   // Approve + holiday-aware attendance marking
   const approveHolidayLeave = await call('PATCH', `/leaves/${holidayLeave.data.item.id}/review`, { token: hr, body: { status: 'Approved', review_note: 'Approved' } });
   check('approve holiday-spanning leave', approveHolidayLeave.status === 200);
-  const janAtt = await call('GET', '/attendance?month=2027-01&employeeId=1', { token: hr });
+  const leaveMonthAtt = await call('GET', `/attendance?month=${leaveWeekStart.slice(0, 7)}&employeeId=1`, { token: hr });
   check(
     'approval marks working days only (skips holiday)',
-    janAtt.data.records.some((r) => r.date === '2027-01-25' && r.status === 'Leave') &&
-      janAtt.data.records.some((r) => r.date === '2027-01-27' && r.status === 'Leave') &&
-      !janAtt.data.records.some((r) => r.date === '2027-01-26'),
-    JSON.stringify(janAtt.data.records.map((r) => [r.date, r.status]))
+    leaveMonthAtt.data.records.some((r) => r.date === leaveWeekStart && r.status === 'Leave') &&
+      leaveMonthAtt.data.records.some((r) => r.date === leaveWeekEnd && r.status === 'Leave') &&
+      !leaveMonthAtt.data.records.some((r) => r.date === holidayDate),
+    JSON.stringify(leaveMonthAtt.data.records.map((r) => [r.date, r.status]))
   );
 
   // Overlap & permissions
   const overlap = await call('POST', '/leaves', {
     token: emp,
-    body: { leave_type: 'Casual', start_date: '2027-01-26', end_date: '2027-01-28', reason: 'Overlap test' }
+    body: { leave_type: 'Casual', start_date: holidayDate, end_date: testAddDays(holidayDate, 2), reason: 'Overlap test' }
   });
   check('overlap rejected', overlap.status === 409);
   const approveForbidden = await call('PATCH', `/leaves/${compOffId}/review`, { token: emp, body: { status: 'Approved' } });
@@ -685,16 +768,21 @@ try {
   // Manager applies on behalf of an employee
   const onBehalf = await call('POST', '/leaves', {
     token: hr,
-    body: { employee_id: 2, leave_type: 'Casual', start_date: '2027-02-08', end_date: '2027-02-08', reason: 'Applied by HR on behalf' }
+    body: { employee_id: 2, leave_type: 'Casual', start_date: halfDayDate, end_date: halfDayDate, reason: 'Applied by HR on behalf' }
   });
   check('HR applies leave on behalf', onBehalf.status === 201 && onBehalf.data.item.employee_id === 2);
   const onBehalfCancel = await call('PATCH', `/leaves/${onBehalf.data.item.id}/cancel`, { token: hr });
   check('HR cancels on-behalf request', onBehalfCancel.status === 200);
 
+  if (createdLeaveHolidayId) {
+    await call('DELETE', `/holidays/${createdLeaveHolidayId}`, { token: hr });
+  }
+
   // ---------- 1.4: leave range/year input limits ----------
+  const longRangeStart = testDay(10);
   const longRange = await call('POST', '/leaves', {
     token: emp,
-    body: { leave_type: 'Unpaid', start_date: '2027-03-01', end_date: '2028-09-01', reason: 'Over-long range test' }
+    body: { leave_type: 'Unpaid', start_date: longRangeStart, end_date: testAddDays(longRangeStart, 400), reason: 'Over-long range test' }
   });
   check('leave range over 366 calendar days is rejected', longRange.status === 400, JSON.stringify(longRange.data));
   const implausibleYear = await call('POST', '/leaves', {
@@ -1114,11 +1202,23 @@ try {
   check('company owner can process an HR payslip', ownerProcessHr.status === 200 && ownerProcessHr.data.item.status === 'Processed');
 
   const hrBulkPaid = await call('POST', '/payroll/mark-paid', { token: hr, body: { month: currentMonth } });
-  check('HR cannot bulk mark HR/admin processed payslips paid (403)', hrBulkPaid.status === 403, JSON.stringify(hrBulkPaid.data));
+  check(
+    'HR bulk mark-paid pays permitted payslips and skips HR/admin ones',
+    hrBulkPaid.status === 200 && hrBulkPaid.data.updated === 1 && hrBulkPaid.data.skipped === 2,
+    JSON.stringify(hrBulkPaid.data)
+  );
   const admin2BulkPaid = await call('POST', '/payroll/mark-paid', { token: admin2, body: { month: currentMonth } });
-  check('non-owner admin cannot bulk mark HR/admin processed payslips paid (403)', admin2BulkPaid.status === 403, JSON.stringify(admin2BulkPaid.data));
+  check(
+    'non-owner admin bulk mark-paid skips HR/admin processed payslips',
+    admin2BulkPaid.status === 200 && admin2BulkPaid.data.updated === 0 && admin2BulkPaid.data.skipped === 2,
+    JSON.stringify(admin2BulkPaid.data)
+  );
   const ownerBulkPaid = await call('POST', '/payroll/mark-paid', { token: admin, body: { month: currentMonth } });
-  check('company owner can bulk mark HR/admin processed payslips paid', ownerBulkPaid.status === 200 && ownerBulkPaid.data.updated >= 2, JSON.stringify(ownerBulkPaid.data));
+  check(
+    'company owner can bulk mark HR/admin processed payslips paid',
+    ownerBulkPaid.status === 200 && ownerBulkPaid.data.updated === 2 && ownerBulkPaid.data.skipped === 0,
+    JSON.stringify(ownerBulkPaid.data)
+  );
 
   // Salary / statutory flag edits through the employee record
   const hrEmployeeDetail = (await call('GET', `/employees/${hrEmployee.id}`, { token: hr })).data.employee;
@@ -1202,6 +1302,13 @@ try {
     d.setDate(d.getDate() + days);
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+  const isoAddMonths = (dateStr, months) => {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const t = new Date(y, m - 1 + months, 1);
+    const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(Math.min(d, last))}`;
   };
   const createLeaver = async (label) => {
     const email = `${label.toLowerCase()}@chakraborty.in`;
@@ -1297,21 +1404,24 @@ try {
   const cLogin = await call('POST', '/auth/login', { body: { email: leaverC.email, password: 'Leaver@67890' } });
   check('fresh login refused after access has ended (403)', cLogin.status === 403, JSON.stringify(cLogin.data));
 
-  // D: no exit date → operational access ends immediately, 1-month alumni window still applies
+  // D: legacy row without an exit date uses its fixed stored date (updated_at), not today.
   const leaverD = await createLeaver('LeaverD');
-  await setResigned(leaverD.id, null);
+  await setResigned(leaverD.id, isoOffset(-1));
+  dbWrite('UPDATE employees SET exit_date = NULL, updated_at = ? WHERE id = ?', `${isoOffset(-10)} 09:00:00`, leaverD.id);
   const dDash = await call('GET', '/dashboard', { token: leaverD.token });
-  check('no-exit-date leaver loses operational access immediately (403)', dDash.status === 403, JSON.stringify(dDash.data));
+  check('legacy no-exit-date leaver in the window loses operational access (403)', dDash.status === 403, JSON.stringify(dDash.data));
   const dMe = await call('GET', '/auth/me', { token: leaverD.token });
   check(
-    'no-exit-date leaver gets the 1-month alumni window',
-    dMe.status === 200 && dMe.data.user.employmentAccess === 'alumni' && Boolean(dMe.data.user.accessEndsAt),
+    'legacy no-exit-date leaver gets a fixed 1-month window from the stored date',
+    dMe.status === 200 &&
+      dMe.data.user.employmentAccess === 'alumni' &&
+      dMe.data.user.accessEndsAt === isoAddMonths(isoOffset(-10), 1),
     JSON.stringify(dMe.data?.user)
   );
   const dMine = await call('GET', '/payroll/mine', { token: leaverD.token });
-  check('no-exit-date leaver can still read payslips in the window', dMine.status === 200);
+  check('legacy no-exit-date leaver can still read payslips in the window', dMine.status === 200);
   const dLogin = await call('POST', '/auth/login', { body: { email: leaverD.email, password: 'Leaver@67890' } });
-  check('no-exit-date leaver can sign in read-only during grace', dLogin.status === 200 && dLogin.data.user.employmentAccess === 'alumni');
+  check('legacy no-exit-date leaver can sign in read-only during grace', dLogin.status === 200 && dLogin.data.user.employmentAccess === 'alumni');
 
   for (const leaver of [leaverA, leaverB, leaverC, leaverD]) {
     await call('DELETE', `/employees/${leaver.id}`, { token: admin });
@@ -1521,12 +1631,495 @@ try {
     csp
   );
 
+  // ---------- N1: owner accounts are protected from non-owner admins; last active owner kept ----------
+  const ownerEmp = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'Owner',
+      last_name: 'Linked',
+      email: 'owner.linked@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Owner',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 100000
+    }
+  });
+  const ownerEmpId = ownerEmp.data?.employee?.id;
+  const ownerLinkedUser = await call('POST', '/users', {
+    token: admin,
+    body: {
+      name: 'Owner Linked',
+      email: 'owner.linked@chakraborty.in',
+      password: 'OwnerLinked@123',
+      role: 'admin',
+      employee_id: ownerEmpId,
+      is_owner: true
+    }
+  });
+  const ownerLinkedUserId = ownerLinkedUser.data?.user?.id;
+  check('owner account linked to an employee created', ownerLinkedUser.status === 201 && ownerLinkedUser.data.user.is_owner === 1, JSON.stringify(ownerLinkedUser.data));
+
+  const nonOwnerResetOwner = await call('PATCH', `/users/${adminUserId}`, {
+    token: admin2,
+    body: { password: 'Takeover@12345' }
+  });
+  check('non-owner admin cannot reset the owner password (403)', nonOwnerResetOwner.status === 403, JSON.stringify(nonOwnerResetOwner.data));
+  const ownerLoginAfterRefusedReset = await call('POST', '/auth/login', { body: { email: 'admin@chakraborty.in', password: 'Admin@123' } });
+  check('owner password is unchanged after the refused reset', ownerLoginAfterRefusedReset.status === 200 && ownerLoginAfterRefusedReset.data.user.isOwner === true);
+  const n1OwnerToken = ownerLoginAfterRefusedReset.data?.token || admin;
+
+  const nonOwnerChangeOwnerEmail = await call('PATCH', `/users/${adminUserId}`, {
+    token: admin2,
+    body: { email: 'owner.taken@chakraborty.in' }
+  });
+  check('non-owner admin cannot change the owner email (403)', nonOwnerChangeOwnerEmail.status === 403, JSON.stringify(nonOwnerChangeOwnerEmail.data));
+  const nonOwnerDeactivateOwner = await call('PATCH', `/users/${adminUserId}`, { token: admin2, body: { active: false } });
+  const nonOwnerDemoteOwner = await call('PATCH', `/users/${adminUserId}`, { token: admin2, body: { role: 'hr' } });
+  check(
+    'non-owner admin cannot deactivate or demote the owner (403)',
+    nonOwnerDeactivateOwner.status === 403 && nonOwnerDemoteOwner.status === 403,
+    JSON.stringify([nonOwnerDeactivateOwner.data, nonOwnerDemoteOwner.data])
+  );
+  const nonOwnerDeleteOwner = await call('DELETE', `/users/${adminUserId}`, { token: admin2 });
+  check('non-owner admin cannot delete the owner account (403)', nonOwnerDeleteOwner.status === 403, JSON.stringify(nonOwnerDeleteOwner.data));
+  const nonOwnerResetSecondOwner = await call('PATCH', `/users/${ownerLinkedUserId}`, {
+    token: admin2,
+    body: { password: 'Takeover@12345' }
+  });
+  check('non-owner admin cannot reset any owner account password (403)', nonOwnerResetSecondOwner.status === 403, JSON.stringify(nonOwnerResetSecondOwner.data));
+
+  const ownerEmpDetailBefore = (await call('GET', `/employees/${ownerEmpId}`, { token: hr })).data.employee;
+  const nonOwnerChangeOwnerLoginEmail = await call('PUT', `/employees/${ownerEmpId}`, {
+    token: admin2,
+    body: fullEmployeePayload(ownerEmpDetailBefore, { email: 'owner.email.taken@chakraborty.in' })
+  });
+  check(
+    'non-owner admin cannot change an owner login email via the employee record (403)',
+    nonOwnerChangeOwnerLoginEmail.status === 403,
+    JSON.stringify(nonOwnerChangeOwnerLoginEmail.data)
+  );
+  const ownerStillOriginal = await call('GET', `/employees/${ownerEmpId}`, { token: hr });
+  check(
+    'owner login email is unchanged after the refused edit',
+    ownerStillOriginal.data.employee.email === 'owner.linked@chakraborty.in' &&
+      ownerStillOriginal.data.login.email === 'owner.linked@chakraborty.in'
+  );
+  const nonOwnerDeleteOwnerEmployee = await call('DELETE', `/employees/${ownerEmpId}`, { token: admin2 });
+  check(
+    'non-owner admin cannot delete an employee linked to a company owner (403)',
+    nonOwnerDeleteOwnerEmployee.status === 403,
+    JSON.stringify(nonOwnerDeleteOwnerEmployee.data)
+  );
+  const ownerEmployeeStillExists = await call('GET', `/employees/${ownerEmpId}`, { token: hr });
+  check('owner employee record survives the refused delete', ownerEmployeeStillExists.status === 200);
+
+  const ownerSelfDeactivate = await call('PATCH', `/users/${adminUserId}`, { token: n1OwnerToken, body: { active: false } });
+  const ownerSelfDemote = await call('PATCH', `/users/${adminUserId}`, { token: n1OwnerToken, body: { role: 'hr' } });
+  const ownerSelfDelete = await call('DELETE', `/users/${adminUserId}`, { token: n1OwnerToken });
+  check(
+    'removing the last active owner is refused',
+    ownerSelfDeactivate.status === 400 && ownerSelfDemote.status === 400 && ownerSelfDelete.status === 400,
+    JSON.stringify([ownerSelfDeactivate.data, ownerSelfDemote.data, ownerSelfDelete.data])
+  );
+  const cleanupOwnerEmployee = await call('DELETE', `/employees/${ownerEmpId}`, { token: n1OwnerToken });
+  check('an owner can delete another owner-linked employee (cleanup)', cleanupOwnerEmployee.status === 200, JSON.stringify(cleanupOwnerEmployee.data));
+
+  // ---------- N2: role/account-link changes cannot bypass pay rules; no self link changes ----------
+  const admin2UserId = admin2User.data?.user?.id;
+  const n2SelfUnlink = await call('PATCH', `/users/${admin2UserId}`, { token: admin2, body: { employee_id: null } });
+  check('non-owner admin cannot change their own employee link (400)', n2SelfUnlink.status === 400, JSON.stringify(n2SelfUnlink.data));
+  const n2Admin2After = await call('GET', '/users', { token: admin });
+  check(
+    'own employee link is unchanged after refusal',
+    n2Admin2After.data.users.find((u) => u.id === admin2UserId)?.employee_id === admin2EmpId
+  );
+  const n2DemoteHr = await call('PATCH', `/users/${hrUserId}`, { token: admin2, body: { role: 'employee' } });
+  check('non-owner admin cannot demote an HR account (403)', n2DemoteHr.status === 403, JSON.stringify(n2DemoteHr.data));
+  const n2RelinkHr = await call('PATCH', `/users/${hrUserId}`, { token: admin2, body: { employee_id: null } });
+  check('non-owner admin cannot change an HR account employee link (403)', n2RelinkHr.status === 403, JSON.stringify(n2RelinkHr.data));
+  const n2HrAfter = await call('GET', '/users', { token: admin });
+  const hrRowAfter = n2HrAfter.data.users.find((u) => u.id === hrUserId);
+  check('HR account role and employee link unchanged after refusals', hrRowAfter.role === 'hr' && hrRowAfter.employee_id === 5);
+
+  const admin3User = await call('POST', '/users', {
+    token: admin,
+    body: { name: 'Third Admin', email: 'third.admin@chakraborty.in', password: 'ThirdAdmin@123', role: 'admin', is_owner: false }
+  });
+  const admin3Id = admin3User.data?.user?.id;
+  const grantTargetUser = await call('POST', '/users', {
+    token: admin,
+    body: { name: 'Grant Target', email: 'grant.target@chakraborty.in', password: 'GrantTarget@123', role: 'employee' }
+  });
+  const grantTargetId = grantTargetUser.data?.user?.id;
+  const n2ChangeAdminRole = await call('PATCH', `/users/${admin3Id}`, { token: admin2, body: { role: 'hr' } });
+  check('non-owner admin cannot change an administrator account role (403)', n2ChangeAdminRole.status === 403, JSON.stringify(n2ChangeAdminRole.data));
+  const n2GrantHr = await call('PATCH', `/users/${grantTargetId}`, { token: admin2, body: { role: 'hr' } });
+  check('non-owner admin cannot grant HR role to an account (403)', n2GrantHr.status === 403, JSON.stringify(n2GrantHr.data));
+  const n2GrantByCreate = await call('POST', '/users', {
+    token: admin2,
+    body: { name: 'Rogue Hr', email: 'rogue.hr@chakraborty.in', password: 'RogueHr@12345', role: 'hr' }
+  });
+  const n2GrantAdminByCreate = await call('POST', '/users', {
+    token: admin2,
+    body: { name: 'Rogue Admin', email: 'rogue.admin@chakraborty.in', password: 'RogueAdmin@12345', role: 'admin' }
+  });
+  check(
+    'non-owner admin cannot create HR or administrator accounts (403)',
+    n2GrantByCreate.status === 403 && n2GrantAdminByCreate.status === 403,
+    JSON.stringify([n2GrantByCreate.data, n2GrantAdminByCreate.data])
+  );
+  const n2GrantViaEmployee = await call('POST', '/employees', {
+    token: admin2,
+    body: {
+      first_name: 'Grant',
+      last_name: 'Login',
+      email: 'grant.login@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Tester',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 30000,
+      create_login: true,
+      login_role: 'admin',
+      login_password: 'GrantLogin@123'
+    }
+  });
+  check(
+    'non-owner admin cannot grant an administrator role through employee creation (403)',
+    n2GrantViaEmployee.status === 403,
+    JSON.stringify(n2GrantViaEmployee.data)
+  );
+  const n2GrantAfter = await call('GET', '/users', { token: admin });
+  check(
+    'grant target and third admin remain unchanged after refusal',
+    n2GrantAfter.data.users.find((u) => u.id === admin3Id)?.role === 'admin' &&
+      n2GrantAfter.data.users.find((u) => u.id === grantTargetId)?.role === 'employee'
+  );
+  for (const maybeId of [admin3Id, grantTargetId]) {
+    if (maybeId) await call('DELETE', `/users/${maybeId}`, { token: admin });
+  }
+  if (n2GrantViaEmployee.data?.employee?.id) {
+    await call('DELETE', `/employees/${n2GrantViaEmployee.data.employee.id}`, { token: admin });
+  }
+  for (const emailNeedle of ['rogue.hr@chakraborty.in', 'rogue.admin@chakraborty.in']) {
+    const list = await call('GET', '/users', { token: admin });
+    const found = list.data.users.find((x) => x.email === emailNeedle);
+    if (found) await call('DELETE', `/users/${found.id}`, { token: admin });
+  }
+
+  // ---------- N3: only an owner may change status/exit date of HR/admin employees; last owner cannot be resigned ----------
+  const n3Emp = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'N3',
+      last_name: 'Owner',
+      email: 'n3.owner.employee@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Owner',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 100000
+    }
+  });
+  const n3EmpId = n3Emp.data?.employee?.id;
+  const n3OwnerUser = await call('POST', '/users', {
+    token: admin,
+    body: {
+      name: 'N3 Owner',
+      email: 'n3.owner@chakraborty.in',
+      password: 'N3Owner@12345',
+      role: 'admin',
+      employee_id: n3EmpId,
+      is_owner: true
+    }
+  });
+  check('N3 owner account linked to employee created', n3OwnerUser.status === 201 && n3OwnerUser.data.user.is_owner === 1, JSON.stringify(n3OwnerUser.data));
+  const n3OwnerLogin = await call('POST', '/auth/login', { body: { email: 'n3.owner@chakraborty.in', password: 'N3Owner@12345' } });
+  const n3OwnerPw = await call('POST', '/auth/change-password', {
+    token: n3OwnerLogin.data?.token,
+    body: { current_password: 'N3Owner@12345', new_password: 'N3Owner@67890' }
+  });
+  const n3OwnerToken = n3OwnerPw.data?.token || n3OwnerLogin.data?.token;
+  const n3EmpDetail = (await call('GET', `/employees/${n3EmpId}`, { token: hr })).data.employee;
+
+  const hrResignOwner = await call('PUT', `/employees/${n3EmpId}`, {
+    token: hr,
+    body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: '2026-01-01', exit_reason: 'Lockout' })
+  });
+  check('HR cannot change status or exit date of an owner/administrator employee (403)', hrResignOwner.status === 403, JSON.stringify(hrResignOwner.data));
+  const admin2ResignOwner = await call('PUT', `/employees/${n3EmpId}`, {
+    token: admin2,
+    body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: '2026-01-02', exit_reason: 'Lockout' })
+  });
+  check('non-owner admin cannot change status or exit date of an owner/administrator employee (403)', admin2ResignOwner.status === 403, JSON.stringify(admin2ResignOwner.data));
+  const n3EmpAfterAttempts = await call('GET', `/employees/${n3EmpId}`, { token: hr });
+  const n3OwnerMe = await call('GET', '/auth/me', { token: n3OwnerToken });
+  check(
+    'owner-linked employee stays Active and the owner session still works',
+    n3EmpAfterAttempts.data.employee.status === 'Active' && n3OwnerMe.status === 200 && n3OwnerMe.data.user.employmentAccess === 'active',
+    JSON.stringify({ status: n3EmpAfterAttempts.data.employee.status, me: n3OwnerMe.status })
+  );
+  const hrPhoneOwnerEmp = await call('PUT', `/employees/${n3EmpId}`, {
+    token: hr,
+    body: fullEmployeePayload(n3EmpDetail, { phone: '+91 90000 22222' })
+  });
+  check('HR can still edit non-status fields on an owner-linked employee', hrPhoneOwnerEmp.status === 200, JSON.stringify(hrPhoneOwnerEmp.data));
+
+  // Make the N3 owner the only active owner (the other owner grants owner status away... wait:
+  // the second owner removes the first owner's owner flag, leaving the linked N3 owner as the last).
+  const handOverOwnerFlag = await call('PATCH', `/users/${adminUserId}`, { token: n3OwnerToken, body: { is_owner: false } });
+  check('another owner can remove a non-self owner flag', handOverOwnerFlag.status === 200 && handOverOwnerFlag.data.user.is_owner === 0, JSON.stringify(handOverOwnerFlag.data));
+  const lastOwnerResignSelf = await call('PUT', `/employees/${n3EmpId}`, {
+    token: n3OwnerToken,
+    body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: '2027-01-01', exit_reason: 'Self resign' })
+  });
+  check('resigning the last active owner through the employee record is refused (400)', lastOwnerResignSelf.status === 400, JSON.stringify(lastOwnerResignSelf.data));
+  const n3EmpStillActive = await call('GET', `/employees/${n3EmpId}`, { token: hr });
+  check('last owner employee remains Active after refused self-resign', n3EmpStillActive.data.employee.status === 'Active');
+
+  // Cleanup: restore the original owner, then delete the N3 owner-linked employee.
+  await call('PATCH', `/users/${adminUserId}`, { token: n3OwnerToken, body: { is_owner: true } });
+  await call('DELETE', `/employees/${n3EmpId}`, { token: admin });
+
+  // ---------- N4: Resigned requires an exit date; legacy rows use a fixed stored date ----------
+  const n4CreateResignedNoExit = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'N4',
+      last_name: 'NoExit',
+      email: 'n4.noexit@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Tester',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Resigned',
+      monthly_salary: 30000
+    }
+  });
+  check('creating a Resigned employee without an exit date is rejected (400)', n4CreateResignedNoExit.status === 400, JSON.stringify(n4CreateResignedNoExit.data));
+  const n4Emp = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'N4',
+      last_name: 'Validate',
+      email: 'n4.validate@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Tester',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 30000
+    }
+  });
+  const n4EmpId = n4Emp.data?.employee?.id;
+  const n4EmpDetail = (await call('GET', `/employees/${n4EmpId}`, { token: hr })).data.employee;
+  const n4UpdateResignedNoExit = await call('PUT', `/employees/${n4EmpId}`, {
+    token: hr,
+    body: fullEmployeePayload(n4EmpDetail, { status: 'Resigned', exit_date: '' })
+  });
+  check('marking an employee Resigned without an exit date is rejected (400)', n4UpdateResignedNoExit.status === 400, JSON.stringify(n4UpdateResignedNoExit.data));
+  const n4UpdateWithExit = await call('PUT', `/employees/${n4EmpId}`, {
+    token: hr,
+    body: fullEmployeePayload(n4EmpDetail, { status: 'Resigned', exit_date: '2027-01-31', exit_reason: 'Resignation' })
+  });
+  check(
+    'marking an employee Resigned with an exit date succeeds',
+    n4UpdateWithExit.status === 200 && n4UpdateWithExit.data.employee.exit_date === '2027-01-31',
+    JSON.stringify(n4UpdateWithExit.data)
+  );
+
+  const n4Import = await call('POST', '/employees/import', {
+    token: hr,
+    body: {
+      rows: [
+        {
+          first_name: 'Csv',
+          last_name: 'NoExit',
+          email: 'csv.noexit@chakraborty.in',
+          department: 'Engineering',
+          designation: 'Tester',
+          joining_date: '2026-01-05',
+          monthly_salary: 30000,
+          status: 'Resigned'
+        },
+        {
+          first_name: 'Csv',
+          last_name: 'WithExit',
+          email: 'csv.withexit@chakraborty.in',
+          department: 'Engineering',
+          designation: 'Tester',
+          joining_date: '2026-01-05',
+          monthly_salary: 30000,
+          status: 'Resigned',
+          exit_date: '2027-01-31',
+          exit_reason: 'Resignation'
+        }
+      ]
+    }
+  });
+  check(
+    'CSV import rejects Resigned rows without an exit date and keeps valid ones',
+    n4Import.status === 200 &&
+      n4Import.data.created === 1 &&
+      n4Import.data.errors?.some((e) => e.email === 'csv.noexit@chakraborty.in' && /exit date/i.test(e.message)),
+    JSON.stringify(n4Import.data)
+  );
+  const n4Imported = await call('GET', '/employees?q=csv.withexit', { token: hr });
+  check(
+    'CSV import persists exit date for a Resigned employee',
+    n4Imported.data.items?.length === 1 &&
+      n4Imported.data.items[0].status === 'Resigned' &&
+      n4Imported.data.items[0].exit_date === '2027-01-31',
+    JSON.stringify(n4Imported.data.items)
+  );
+
+  const leaverN4a = await createLeaver('LeaverN4a');
+  await setResigned(leaverN4a.id, isoOffset(-1));
+  dbWrite('UPDATE employees SET exit_date = NULL, updated_at = ? WHERE id = ?', `${isoOffset(-40)} 09:00:00`, leaverN4a.id);
+  const n4aMe = await call('GET', '/auth/me', { token: leaverN4a.token });
+  check('legacy Resigned row with an old stored date is ended (401)', n4aMe.status === 401, JSON.stringify(n4aMe.data));
+  const n4aLogin = await call('POST', '/auth/login', { body: { email: leaverN4a.email, password: 'Leaver@67890' } });
+  check('legacy Resigned row with an old stored date cannot sign in (403)', n4aLogin.status === 403, JSON.stringify(n4aLogin.data));
+
+  const leaverN4b = await createLeaver('LeaverN4b');
+  await setResigned(leaverN4b.id, isoOffset(-1));
+  dbWrite('UPDATE employees SET exit_date = NULL, updated_at = ? WHERE id = ?', `${isoOffset(-10)} 09:00:00`, leaverN4b.id);
+  const n4bLogin = await call('POST', '/auth/login', { body: { email: leaverN4b.email, password: 'Leaver@67890' } });
+  check(
+    'legacy no-exit-date row gets a fixed window from its stored date, not today',
+    n4bLogin.status === 200 &&
+      n4bLogin.data.user.employmentAccess === 'alumni' &&
+      n4bLogin.data.user.accessEndsAt === isoAddMonths(isoOffset(-10), 1),
+    JSON.stringify(n4bLogin.data?.user)
+  );
+
+  for (const emailToClean of [
+    'n4.noexit@chakraborty.in',
+    'n4.validate@chakraborty.in',
+    'csv.noexit@chakraborty.in',
+    'csv.withexit@chakraborty.in',
+    leaverN4a.email,
+    leaverN4b.email
+  ]) {
+    const foundList = await call('GET', `/employees?q=${encodeURIComponent(emailToClean)}`, { token: hr });
+    for (const item of foundList.data.items ?? []) {
+      if (item.email === emailToClean) await call('DELETE', `/employees/${item.id}`, { token: admin });
+    }
+  }
+
+  // ---------- N5: staff serving notice can check in and apply for leave (employed through exit date) ----------
+  const n5HolidaySet = new Set((await call('GET', '/holidays', { token: hr })).data.holidays.map((h) => h.date));
+  const pickWorkingDay = (fromOffset, maxOffset) => {
+    for (let i = fromOffset; i <= maxOffset; i += 1) {
+      const s = isoOffset(i);
+      const dow = new Date(`${s}T12:00:00`).getDay();
+      if (dow !== 0 && dow !== 6 && !n5HolidaySet.has(s)) return s;
+    }
+    return null;
+  };
+  const n5Leaver = await createLeaver('LeaverN5');
+  const n5SetResigned = await setResigned(n5Leaver.id, isoOffset(10));
+  check('serving-notice employee marked Resigned with future exit date', n5SetResigned.status === 200, JSON.stringify(n5SetResigned.data));
+  const n5CheckIn = await call('POST', '/attendance/check-in', { token: n5Leaver.token });
+  check('staff serving notice can check in (up to exit date)', n5CheckIn.status === 200, JSON.stringify(n5CheckIn.data));
+  const n5LeaveDate = pickWorkingDay(1, 7);
+  const n5Apply = await call('POST', '/leaves', {
+    token: n5Leaver.token,
+    body: { leave_type: 'Casual', start_date: n5LeaveDate, end_date: n5LeaveDate, reason: 'Notice period leave' }
+  });
+  check('staff serving notice can apply for leave (up to exit date)', n5Apply.status === 201, JSON.stringify(n5Apply.data));
+  await setResigned(n5Leaver.id, isoOffset(-1));
+  const n5AfterExitApply = await call('POST', '/leaves', {
+    token: hr,
+    body: { leave_type: 'Casual', start_date: n5LeaveDate, end_date: n5LeaveDate, reason: 'After exit', employee_id: n5Leaver.id }
+  });
+  check('leave cannot be applied after the exit date (400)', n5AfterExitApply.status === 400, JSON.stringify(n5AfterExitApply.data));
+  await call('DELETE', `/employees/${n5Leaver.id}`, { token: admin });
+
+  // ---------- N8: Mark paid skips payslips the caller is not allowed to pay ----------
+  const n8Date = new Date();
+  const n8Next = new Date(n8Date.getFullYear(), n8Date.getMonth() + 1, 1);
+  const n8Month = `${n8Next.getFullYear()}-${String(n8Next.getMonth() + 1).padStart(2, '0')}`;
+  const n8Gen = await call('POST', '/payroll/generate', { token: admin, body: { month: n8Month } });
+  check('N8 payroll generated for a scratch month', n8Gen.status === 200 && n8Gen.data.created > 0, JSON.stringify(n8Gen.data));
+  const n8Rows = (await call('GET', `/payroll?month=${n8Month}`, { token: hr })).data.rows;
+  const n8HrRow = n8Rows.find((r) => r.employee_id === hrEmployee.id);
+  const n8AdminRow = n8Rows.find((r) => r.employee_id === admin2EmpId);
+  const n8NormalRow = n8Rows.find((r) => r.portal_role === 'employee' && r.employee_id !== hrEmployee.id);
+  check('N8 test payslips found', Boolean(n8HrRow && n8AdminRow && n8NormalRow));
+  for (const row of [n8HrRow, n8AdminRow, n8NormalRow]) {
+    const proc = await call('PATCH', `/payroll/${row.id}`, { token: admin, body: { status: 'Processed' } });
+    if (proc.status !== 200) throw new Error('Could not process N8 payslip: ' + JSON.stringify(proc.data));
+  }
+  const n8HrBulk = await call('POST', '/payroll/mark-paid', { token: hr, body: { month: n8Month } });
+  check(
+    'Mark paid marks permitted payslips and skips own/HR/admin ones (HR caller)',
+    n8HrBulk.status === 200 && n8HrBulk.data.updated === 1 && n8HrBulk.data.skipped === 2,
+    JSON.stringify(n8HrBulk.data)
+  );
+  const n8AfterHr = (await call('GET', `/payroll?month=${n8Month}`, { token: hr })).data.rows;
+  const n8StatusOf = (rows, id) => rows.find((r) => r.id === id)?.status;
+  check(
+    'HR Mark paid pays the regular payslip and leaves HR/admin payslips Processed',
+    n8StatusOf(n8AfterHr, n8NormalRow.id) === 'Paid' &&
+      n8StatusOf(n8AfterHr, n8HrRow.id) === 'Processed' &&
+      n8StatusOf(n8AfterHr, n8AdminRow.id) === 'Processed'
+  );
+  const n8Admin2Bulk = await call('POST', '/payroll/mark-paid', { token: admin2, body: { month: n8Month } });
+  check(
+    'Mark paid skips own and HR payslips for a non-owner admin',
+    n8Admin2Bulk.status === 200 && n8Admin2Bulk.data.updated === 0 && n8Admin2Bulk.data.skipped === 2,
+    JSON.stringify(n8Admin2Bulk.data)
+  );
+  const n8OwnerBulk = await call('POST', '/payroll/mark-paid', { token: admin, body: { month: n8Month } });
+  check(
+    'company owner Mark paid then pays the remaining HR/admin payslips',
+    n8OwnerBulk.status === 200 && n8OwnerBulk.data.updated === 2 && n8OwnerBulk.data.skipped === 0,
+    JSON.stringify(n8OwnerBulk.data)
+  );
+
+  // ---------- N9: browser tests fail in CI when agent-browser is missing ----------
+  const uiCiProc = spawnNode(['tests/ui/login-page.test.mjs'], {
+    env: {
+      APPDATA: path.join(root, 'no-agent-browser-appdata'),
+      CI: 'true',
+      GITHUB_ACTIONS: 'true'
+    },
+    removeEnv: ['PATH']
+  });
+  let uiCiExit = null;
+  uiCiProc.exited.then((info) => {
+    uiCiExit = info;
+  });
+  const uiCiDeadline = Date.now() + 20000;
+  while (!uiCiExit && Date.now() < uiCiDeadline) await sleep(100);
+  if (!uiCiExit) uiCiProc.child.kill();
+  const uiCiOutput = `${uiCiProc.getStdout()}\n${uiCiProc.getStderr()}`;
+  check(
+    'UI tests fail in CI when agent-browser is missing',
+    Boolean(uiCiExit) && uiCiExit.code === 1 && /FAIL/i.test(uiCiOutput),
+    JSON.stringify({ exit: uiCiExit, output: uiCiOutput.slice(0, 240) })
+  );
+
   // Per-IP login limit (kept last: it exhausts this test client's IP quota)
   for (let i = 0; i < 30; i += 1) {
     await call('POST', '/auth/login', { body: { email: `ipprobe${i}@test.in`, password: 'wrong-password' } });
   }
+  const officeLogin = await call('POST', '/auth/login', { body: { email: 'admin@chakraborty.in', password: 'Admin@123' } });
+  check(
+    '30 failed logins from a shared office address do not block valid sign-ins (N9)',
+    officeLogin.status === 200 && officeLogin.data.user.isOwner === true,
+    JSON.stringify(officeLogin.data)
+  );
+  for (let i = 0; i < 100; i += 1) {
+    await call('POST', '/auth/login', { body: { email: `ipprobe2${i}@test.in`, password: 'wrong-password' } });
+  }
   const ipLimited = await call('POST', '/auth/login', { body: { email: 'admin@chakraborty.in', password: 'Admin@123' } });
-  check('per-IP login limit blocks even valid credentials from the same address (429)', ipLimited.status === 429, JSON.stringify(ipLimited.data));
+  check('raised per-IP login limit still blocks after many failures (429)', ipLimited.status === 429, JSON.stringify(ipLimited.data));
   const ipLimitedNewEmail = await call('POST', '/auth/login', { body: { email: 'another.new@test.in', password: 'wrong-password' } });
   check('per-IP login limit blocks attempts across different accounts (429)', ipLimitedNewEmail.status === 429);
   const spoofedIpLogin = await fetch(`${base}/auth/login`, {

@@ -272,6 +272,14 @@ ensureColumn('payroll', 'tds', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('payroll', 'other_deductions', 'REAL NOT NULL DEFAULT 0');
 ensureColumn('payroll', 'payment_date', 'TEXT');
 
+// N4: Resigned employees must have an exit date. Existing rows without one get a fixed stored
+// date (last-updated date, then joining date) instead of a window that renews from today.
+db.exec(`
+  UPDATE employees
+  SET exit_date = COALESCE(date(updated_at), date(joining_date), date('now'))
+  WHERE status = 'Resigned' AND (exit_date IS NULL OR trim(exit_date) = '');
+`);
+
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance (date);
   CREATE INDEX IF NOT EXISTS idx_leave_employee ON leave_requests (employee_id);

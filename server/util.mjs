@@ -33,6 +33,16 @@ export function todayStr() {
   return toDateStr(new Date());
 }
 
+/**
+ * N5: a person is employed up to and including their exit date. Resigned employees with an exit
+ * date today or in the future are still employed (e.g. serving notice); non-resigned are always.
+ */
+export function isEmployedOn(employee, date = todayStr()) {
+  if (!employee) return false;
+  if (employee.status !== 'Resigned') return true;
+  return Boolean(employee.exit_date) && date <= employee.exit_date;
+}
+
 export function timeNow() {
   const d = new Date();
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;

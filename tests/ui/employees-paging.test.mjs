@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {
-  agentBrowserAvailable,
   createBrowser,
+  requireAgentBrowser,
   scratchDbPath,
   sleep,
   startTestServer
@@ -9,10 +9,7 @@ import {
 
 // Regression test for review item 1.1: employee list paging must not snap back to page 1.
 
-if (!agentBrowserAvailable()) {
-  console.log('SKIP  agent-browser is not installed; UI test tests/ui/employees-paging.test.mjs was skipped.');
-  process.exit(0);
-}
+requireAgentBrowser('tests/ui/employees-paging.test.mjs');
 
 const port = 4981;
 const dbPath = scratchDbPath('ui-employees-paging');

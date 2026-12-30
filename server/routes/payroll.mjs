@@ -231,6 +231,7 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
     return res.json({
       month,
       updated: 0,
+      skipped: 0,
       message:
         drafts > 0
           ? `No processed payslips to mark paid. Mark ${drafts} draft payslip${drafts === 1 ? '' : 's'} as processed first.`
@@ -238,12 +239,22 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
     });
   }
 
-  if (processed.some((row) => req.user.employeeId != null && row.employee_id === req.user.employeeId)) {
-    return res.status(403).json({ error: 'You cannot mark your own payslip as paid.' });
-  }
-  if (!req.user.isOwner && processed.some((row) => row.portal_role === 'admin' || row.portal_role === 'hr')) {
-    return res.status(403).json({
-      error: 'Processed payslips for HR and administrators can only be marked paid by a company owner.'
+  // N8: pay the payslips this caller may pay; skip the rest (own payslip, and HR/administrator
+  // payslips unless a company owner) and report how many were skipped.
+  const permitted = processed.filter((row) => {
+    if (req.user.employeeId != null && row.employee_id === req.user.employeeId) return false;
+    if (!req.user.isOwner && (row.portal_role === 'admin' || row.portal_role === 'hr')) return false;
+    return true;
+  });
+  const skipped = processed.length - permitted.length;
+
+  if (permitted.length === 0) {
+    return res.json({
+      month,
+      updated: 0,
+      skipped,
+      drafts,
+      message: `Skipped ${skipped} processed payslip${skipped === 1 ? '' : 's'} you are not allowed to mark paid (your own payslip, or HR/administrator payslips which need a company owner).`
     });
   }
 
@@ -253,14 +264,14 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
   );
   db.exec('BEGIN');
   try {
-    for (const row of processed) update.run(today, nowStamp(), row.id);
+    for (const row of permitted) update.run(today, nowStamp(), row.id);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
 
-  for (const row of processed) {
+  for (const row of permitted) {
     const userId = userForEmployee(row.employee_id);
     if (userId) {
       notifyUsers([userId], {
@@ -272,12 +283,19 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
     }
   }
 
-  logAudit(req, 'marked payslips paid', 'Payroll', month, `${processed.length} payslip(s) marked paid for ${month}`);
+  logAudit(
+    req,
+    'marked payslips paid',
+    'Payroll',
+    month,
+    `${permitted.length} payslip(s) marked paid for ${month}${skipped ? ` (${skipped} skipped)` : ''}`
+  );
   res.json({
     month,
-    updated: processed.length,
+    updated: permitted.length,
+    skipped,
     drafts,
-    message: `Marked ${processed.length} processed payslip${processed.length === 1 ? '' : 's'} as paid${drafts > 0 ? ` (${drafts} draft${drafts === 1 ? '' : 's'} still pending processing)` : ''}.`
+    message: `Marked ${permitted.length} processed payslip${permitted.length === 1 ? '' : 's'} as paid${drafts > 0 ? ` (${drafts} draft${drafts === 1 ? '' : 's'} still pending processing)` : ''}.${skipped > 0 ? ` Skipped ${skipped} payslip${skipped === 1 ? '' : 's'} you are not allowed to mark paid.` : ''}`
   });
 });
 

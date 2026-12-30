@@ -85,7 +85,7 @@ Deleting an employee (admin only) removes: linked `users` rows (explicit delete 
 | `employee_id` | INTEGER → employees(id) ON DELETE SET NULL | At most one account per employee (checked on create/update) |
 | `active` | INTEGER NOT NULL DEFAULT 1 | Inactive accounts cannot sign in (401/403) |
 | `must_change_password` | INTEGER NOT NULL DEFAULT 0 | Set to 1 on creation and password reset; cleared by change-password |
-| `is_owner` | INTEGER NOT NULL DEFAULT 0 | Company owner flag (admin users only): approves HR/admin leave and pay-related actions, manages other owners |
+| `is_owner` | INTEGER NOT NULL DEFAULT 0 | Company owner flag (admin users only): approves HR/admin leave and pay-related actions, manages other owners; owner accounts/last owner are protected (N1/N2/N3) |
 | `token_version` | INTEGER NOT NULL DEFAULT 0 | JWT `tv` claim must match; incremented on password change/reset to invalidate older sessions |
 | `created_at` | TEXT | |
 
@@ -263,6 +263,7 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
    - `users`: `must_change_password`, `is_owner` (existing DBs: earliest admin promoted to owner once when added), `token_version`
    - `leave_requests`: `half_day`
    - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`
+   - **N4 backfill (idempotent):** `Resigned` employees without an `exit_date` are given a fixed stored date — `COALESCE(date(updated_at), date(joining_date), date('now'))` — once at startup, never re-derived from today on each request.
 4. New tables (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`) are created by step 1 for old databases automatically.
 
 **To add a column in future:** add it to the `CREATE TABLE` definition in `db.mjs`, add an `ensureColumn(...)` line, and use it in routes. For new tables, add `CREATE TABLE IF NOT EXISTS` (and include the table in `resetAll` in `seed.mjs`).

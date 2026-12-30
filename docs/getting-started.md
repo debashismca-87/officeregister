@@ -76,8 +76,8 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `npm start` | Serves the built client and API from :4000 (requires `JWT_SECRET`) |
 | `npm run seed` | **Resets** the database and re-seeds demo data relative to today |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, `--name`, `--password`, `--force`, or `ADMIN_*` env vars) |
-| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 231 integration checks |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (19 checks, 3 files) via `agent-browser` (skips cleanly if the CLI is not installed; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
+| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 282 integration checks (derived from the current date; see Testing → date simulations) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (27 checks, 5 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
 | `npm run backup` | Writes a consistent copy of the database to `server/data/backups/officeregister-<timestamp>.db` via `VACUUM INTO` |
 
 ## Environment variables
@@ -143,7 +143,7 @@ The backup script opens the database, runs `VACUUM INTO '<file>'` (a consistent 
 
 Startup migrations run automatically in `server/db.mjs`:
 
-- Missing columns are added with `ALTER TABLE ... ADD COLUMN` (employee fields for manager/probation/exit/photo/statutory flags, payroll breakdown columns, `users.must_change_password`, `users.is_owner` — existing databases promote the earliest admin to owner once — `users.token_version`, `leave_requests.half_day`).
+- Missing columns are added with `ALTER TABLE ... ADD COLUMN` (employee fields for manager/probation/exit/photo/statutory flags, payroll breakdown columns, `users.must_change_password`, `users.is_owner` — existing databases promote the earliest admin to owner once — `users.token_version`, `leave_requests.half_day`). Startup also backfills `exit_date` for legacy `Resigned` employees without one from a fixed stored date (N4).
 - Missing tables are created (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`).
 - If the existing `leave_requests` table's CHECK constraint does not allow the `Comp Off` leave type, the table is rebuilt in a transaction (`leave_requests` → `leave_requests_legacy` → new table → copy rows → drop legacy). Rows are preserved; `half_day` defaults to 0 for old rows.
 

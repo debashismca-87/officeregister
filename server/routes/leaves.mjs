@@ -109,6 +109,9 @@ router.post('/', (req, res) => {
   if (!isDateStr(startDate) || !isDateStr(endDate)) {
     return res.status(400).json({ error: 'Enter valid start and end dates.' });
   }
+  if (employee.status === 'Resigned' && endDate > employee.exit_date) {
+    return res.status(400).json({ error: `Leave cannot continue after the exit date (${employee.exit_date}).` });
+  }
   if (startDate > endDate) return res.status(400).json({ error: 'End date cannot be before start date.' });
   if (!reason) return res.status(400).json({ error: 'Add a short reason for the leave.' });
   if (reason.length > 500) return res.status(400).json({ error: 'Reason must be under 500 characters.' });
@@ -179,10 +182,10 @@ router.post('/', (req, res) => {
 
   const result = db
     .prepare(
-      `INSERT INTO leave_requests (employee_id, leave_type, start_date, end_date, days, reason, half_day)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO leave_requests (employee_id, leave_type, start_date, end_date, days, reason, half_day, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(employeeId, leaveType, startDate, endDate, days, reason, halfDay);
+    .run(employeeId, leaveType, startDate, endDate, days, reason, halfDay, nowStamp());
 
   const item = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(Number(result.lastInsertRowid));
   const dateLabel = startDate === endDate ? startDate : `${startDate} to ${endDate}`;

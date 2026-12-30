@@ -12,7 +12,8 @@ import {
   formatDate,
   formatMinutes,
   formatMonth,
-  formatStamp
+  formatStamp,
+  isEmployedOn
 } from '../format.js';
 
 const TABS = ['Headcount', 'Attendance', 'Leave', 'Payroll', 'Activity'];
@@ -101,7 +102,7 @@ function HeadcountReport() {
   if (!data) return null;
 
   const { employees, departments } = data;
-  const activeEmployees = employees.filter((emp) => emp.status !== 'Resigned');
+  const activeEmployees = employees.filter((emp) => isEmployedOn(emp));
   const statusCounts = ['Active', 'On Leave', 'Resigned'].map((status) => ({
     status,
     count: employees.filter((emp) => emp.status === status).length
@@ -135,9 +136,9 @@ function HeadcountReport() {
       sub: 'Marked as on leave'
     },
     {
-      label: 'Resigned',
-      value: employees.filter((emp) => emp.status === 'Resigned').length,
-      sub: 'No longer active'
+      label: 'Left',
+      value: employees.length - activeEmployees.length,
+      sub: 'Past their exit date'
     }
   ];
 
@@ -258,7 +259,7 @@ function AttendanceReport() {
     ]);
     return {
       summary: summaryRes.summary,
-      employees: empRes.items.filter((emp) => emp.status !== 'Resigned')
+      employees: empRes.items.filter((emp) => isEmployedOn(emp, `${month}-01`))
     };
   }, [month]);
 
@@ -406,7 +407,7 @@ function LeaveReport() {
     const [leavesRes, empRes] = await Promise.all([api('/leaves'), api('/employees')]);
     return {
       leaves: leavesRes.items,
-      employees: empRes.items.filter((emp) => emp.status !== 'Resigned')
+      employees: empRes.items.filter((emp) => isEmployedOn(emp, `${year}-01-01`))
     };
   }, [year]);
 

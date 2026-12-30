@@ -1,7 +1,7 @@
 import express, { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole } from '../auth.mjs';
-import { DOCUMENT_CATEGORIES, str } from '../util.mjs';
+import { DOCUMENT_CATEGORIES, nowStamp, str } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
 
 const router = Router();
@@ -74,10 +74,10 @@ router.post('/employees/:id/documents', requireRole('admin', 'hr'), express.json
   const result = db
     .prepare(
       `INSERT INTO employee_documents
-        (employee_id, category, title, file_name, mime_type, size, content, uploaded_by, uploaded_by_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (employee_id, category, title, file_name, mime_type, size, content, uploaded_by, uploaded_by_name, uploaded_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(employeeId, category, title, fileName, mimeType, buffer.length, buffer, req.user.id, req.user.name);
+    .run(employeeId, category, title, fileName, mimeType, buffer.length, buffer, req.user.id, req.user.name, nowStamp());
 
   const document = db
     .prepare(

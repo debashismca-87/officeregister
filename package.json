@@ -11,8 +11,8 @@
     "build": "vite build --config client/vite.config.js",
     "start": "node server/index.mjs",
     "seed": "node server/seed-cli.mjs",
-    "test": "node tests/api.test.mjs",
-    "test:ui": "node tests/ui/employees-paging.test.mjs && node tests/ui/login-page.test.mjs && node tests/ui/delete-dialog.test.mjs && node tests/ui/alumni-payroll.test.mjs && node tests/ui/profile-documents.test.mjs",
+    "test": "node tests/api.test.mjs && node tests/regressions.test.mjs",
+    "test:ui": "node tests/ui/employees-paging.test.mjs && node tests/ui/login-page.test.mjs && node tests/ui/delete-dialog.test.mjs && node tests/ui/alumni-payroll.test.mjs && node tests/ui/profile-documents.test.mjs && node tests/ui/stale-month.test.mjs",
     "backup": "node scripts/backup.mjs",
     "create-admin": "node scripts/create-admin.mjs"
   },

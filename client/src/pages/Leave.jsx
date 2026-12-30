@@ -19,7 +19,7 @@ import {
   SkeletonTable,
   StatusBadge
 } from '../ui.jsx';
-import { formatDate, formatDateRange } from '../format.js';
+import { formatDate, formatDateRange, isEmployedOn } from '../format.js';
 
 const STATUS_TABS = ['All', 'Pending', 'Approved', 'Rejected', 'Cancelled'];
 
@@ -53,7 +53,7 @@ function LeaveApprovals() {
       .then(([leavesRes, empRes, holRes]) => {
         if (!active) return;
         setItems(leavesRes.items);
-        setEmployees(empRes.items.filter((emp) => emp.status !== 'Resigned'));
+        setEmployees(empRes.items.filter((emp) => isEmployedOn(emp)));
         setHolidays(new Set(holRes.holidays.map((h) => h.date)));
       })
       .catch((err) => {

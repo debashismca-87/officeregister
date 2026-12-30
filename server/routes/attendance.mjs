@@ -130,10 +130,10 @@ router.post('/check-in', (req, res) => {
 
   const onLeave = db
     .prepare(
-      "SELECT id FROM leave_requests WHERE employee_id = ? AND status = 'Approved' AND start_date <= ? AND end_date >= ?"
+      "SELECT half_day FROM leave_requests WHERE employee_id = ? AND status = 'Approved' AND start_date <= ? AND end_date >= ? ORDER BY half_day LIMIT 1"
     )
     .get(employeeId, today, today);
-  if (onLeave) {
+  if (onLeave && !onLeave.half_day) {
     return res.status(400).json({ error: 'You are on approved leave today.' });
   }
 
@@ -147,11 +147,11 @@ router.post('/check-in', (req, res) => {
   const now = timeNow();
   db.prepare(
     `INSERT INTO attendance (employee_id, date, status, check_in)
-     VALUES (?, ?, 'Present', ?)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT (employee_id, date) DO UPDATE SET
-       status = CASE WHEN attendance.status = 'WFH' THEN 'WFH' ELSE 'Present' END,
+       status = CASE WHEN attendance.status IN ('WFH', 'Half Day') THEN attendance.status ELSE excluded.status END,
        check_in = excluded.check_in`
-  ).run(employeeId, today, now);
+  ).run(employeeId, today, onLeave ? 'Half Day' : 'Present', now);
 
   const record = db
     .prepare('SELECT * FROM attendance WHERE employee_id = ? AND date = ?')

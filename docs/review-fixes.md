@@ -15,7 +15,9 @@ Line numbers are from the review date and will move as you edit.
 
 ## Third review: 30 December 2026, 20:17 (commit eec7efc)
 
-**Result:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
+**After the fixes (same evening):** R1, R2, R4, R5, 3.5, 4.1, 4.4, 4.5, 4.6 and 4.7 are fixed, each with a regression test. Still open: R3 (Q10), 3.1 to 3.4, 3.6, 4.2, 4.3, 4.8, and the rest of 5.2 to 5.4. `npm test` runs 326 checks and `npm run test:ui` 32; all pass.
+
+**Result at review:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
 
 **Checks run:** `npm test` 295 of 295, also on 8 simulated dates; browser tests 27 of 27; client builds and matches `client/dist`; `npm audit` 0 vulnerabilities. Still reproducible: 3.5, 4.1, 4.4 and both parts of 4.5.
 
@@ -25,6 +27,7 @@ Line numbers are from the review date and will move as you edit.
 - **Where:** `DELETE /:id` in `server/routes/users.mjs`. The pay checks look only at the role of the currently linked login.
 - **Fix:** only an owner may delete an HR or admin login. From code, `DELETE /:id` in `server/routes/employees.mjs` needs the same rule for employees linked to HR or admin logins, because it only protects owners.
 - **Done when:** a non-owner admin gets 403 for both, and the HR payslip is unchanged.
+- **Status:** Fixed. Both deletes are owner-only for HR and admin accounts.
 
 ### R2. A sole owner cannot link their own employee record
 
@@ -32,12 +35,14 @@ Line numbers are from the review date and will move as you edit.
 - **Problem:** the Q9 rule needs that link, so a sole owner cannot use it without first creating a second owner.
 - **Where:** `PATCH /:id` in `server/routes/users.mjs`
 - **Fix:** let a sole active owner set or change their own employee link, and audit it. Keep it blocked for everyone else.
+- **Status:** Fixed. A sole active owner may set or change their own employee link; the change is audited.
 
 ### R3. With two owners, one can switch the other off to approve their own pay
 
 - **Evidence:** Reproduced. Owner 1 deactivated owner 2, gave themselves a 500,000 bonus, marked it Paid and reactivated owner 2.
 - **OWNER DECISION (Q10):** whether owners fully trust each other. If yes, leave the rule as it is; the audit log records each step.
 - **Fix if not:** an owner cannot deactivate, demote or delete another owner alone; for example, require the other owner to step down themselves.
+- **Status:** Open. Waiting for Q10.
 
 ### R4. Exit dates are not checked consistently
 
@@ -45,11 +50,13 @@ Line numbers are from the review date and will move as you edit.
 - **Active with a past exit date** (reproduced through the API): the person keeps full access. Refuse an exit date unless the status is Resigned. Check CSV import too.
 - **Exit before joining** (reproduced): 2001-01-01 was accepted. Refuse an exit date before the joining date.
 - **Notice staff missing from screens** (from code): `Attendance.jsx`, `Leave.jsx`, `Reports.jsx` and `server/routes/dashboard.mjs` hide everyone with status Resigned, including people still working their notice. Use the `isEmployedOn` rule.
+- **Status:** Fixed. Exit dates are validated on create, update and import; leave cannot end after the exit date; registers, reports and the dashboard include staff until their exit date.
 
 ### R5. `npm run seed` is now a bigger risk
 
 - **Evidence:** from code. `server/data/officeregister.db` is now the production database, and `npm run seed` still wipes it without asking (5.3).
 - **Fix:** refuse to seed a database that has users unless an explicit flag is given, and take a backup first.
+- **Status:** Fixed. Seeding a database that has data needs `--force` and writes a backup first.
 
 ## Second review: 30 December 2026, evening
 
@@ -67,11 +74,11 @@ Line numbers are from the review date and will move as you edit.
 | 2.6 | Fixed (including N9 login-limit side effect) |
 | N7 Existing demo passwords | Fixed — fresh production DB, demo DB archived |
 | N8 Mark paid + Q9 | Fixed — skip-and-report implemented; Q9 answered and implemented |
-| 3.1 to 3.6 | Open |
-| 4.1 to 4.8 | Open. 4.1, 4.3, 4.4, 4.5 and 4.7 were reproduced again |
+| 3.1 to 3.6 | Open, except 3.5 (fixed) |
+| 4.1 to 4.8 | 4.1, 4.4, 4.5, 4.6 and 4.7 fixed; 4.2, 4.3 and 4.8 open |
 | 5.1 Date-dependent tests | Fixed — all test dates derive from the current clock; suite passes on the simulated dates above |
 | 5.2 Browser tests | Partly done: paging, login page, delete dialog, alumni payroll (N6) and Profile documents (N9); not in CI |
-| 5.3 Seed safety | Open: `npm run seed` still wipes without asking |
+| 5.3 Data loss | Seed safety fixed (R5); scheduled off-machine backups and a restore test still open |
 | 5.4 Git, engines, audit | Git and audit done; `engines` still missing |
 
 ### N1. A non-owner admin can take over or remove the owner (critical)
@@ -143,7 +150,7 @@ Line numbers are from the review date and will move as you edit.
 
 ## Instructions for the AI coder
 
-1. **Protect the data first.** Run `npm run backup`. Never run `npm run seed` against `server/data/officeregister.db`: it wipes every table. For manual testing, set `DB_PATH` to a scratch file and `PORT` to a spare port.
+1. **Protect the data first.** Run `npm run backup`. Never run `npm run seed -- --force` against `server/data/officeregister.db`: it replaces every record with demo data. For manual testing, set `DB_PATH` to a scratch file and `PORT` to a spare port.
 2. **Commit before you start** and after each item, so changes can be rolled back.
 3. **Work in the phase order below**, one item at a time. For each item, add a test that fails before the fix and passes after it.
 4. **Do not guess on items marked OWNER DECISION.** Ask, and leave that item until answered. The questions are collected at the end.
@@ -283,6 +290,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Where:** `toFlag` in `server/routes/employees.mjs:30`
 - **Fix:** ignore case and spaces; accept true/false, yes/no and 1/0; treat blank as the default; report anything else as a row error.
 - **Done when:** tests cover `TRUE`, `yes`, `no`, blank and an invalid value.
+- **Status:** Fixed. Accepts true/false, yes/no, y/n and 1/0 in any case; blank uses the default; anything else is a row error.
 
 ### 3.6 Employees can see Draft payslips
 
@@ -297,6 +305,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Where:** `server/routes/attendance.mjs:130` and `:147`
 - **Fix:** let half-day leave through the leave check, **and** keep the `Half Day` status at check-in. The current upsert would change it to `Present`.
 - **Done when:** check-in and check-out both work and the day stays `Half Day`.
+- **Status:** Fixed. The day stays `Half Day` at check-in and check-out.
 
 ### 4.2 Approved leave cannot be cancelled
 
@@ -319,6 +328,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Cause:** SQLite's `datetime('now')` default is UTC, while `nowStamp()` is local.
 - **Fix:** use one convention everywhere. The smallest change is to pass `nowStamp()` explicitly on every insert that shows a timestamp: notifications, leave requests and documents.
 - **Watch out:** existing rows are mixed, because seeded stamps are local. Do not shift all old rows blindly.
+- **Status:** Fixed for new notifications, leave requests and documents. Older rows were not shifted.
 
 ### 4.5 Bad input causes 500 errors
 
@@ -326,6 +336,7 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Payslip status:** `server/routes/payroll.mjs:284` uses `in`, so `"constructor"` passes validation. Use `Object.hasOwn`.
 - **Holiday import:** `server/routes/holidays.mjs:73` crashes on a `null` row. Validate it as the employee import does.
 - **Done when:** the status returns 400 and the bad row is reported as a row error.
+- **Status:** Fixed.
 
 ### 4.6 A failed month load shows the wrong month's figures
 
@@ -333,12 +344,14 @@ Get the owner's answers before changing calculations. Confirm statutory rules wi
 - **Where:** `client/src/pages/Payroll.jsx`; the same pattern is in both views in `client/src/pages/Attendance.jsx`
 - **Problem:** errors appear only when there is no data yet. If the next month fails to load, the old figures stay under the new month's name, and Mark paid would act on the new month.
 - **Fix:** show the error and hide or clear data that does not match the selected month. Disable month actions until they match.
+- **Status:** Fixed in Payroll and both Attendance views; covered by `tests/ui/stale-month.test.mjs`.
 
 ### 4.7 Department changes are not audited
 
 - **Evidence:** From code. The README says they are, `docs/business-rules.md` says they are not, and the Activity filter offers Department.
 - **Where:** `server/routes/departments.mjs`
 - **Fix:** call `logAudit` on create, update and delete, then correct the docs.
+- **Status:** Fixed.
 
 ### 4.8 Smaller issues
 

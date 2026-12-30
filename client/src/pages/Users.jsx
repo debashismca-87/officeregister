@@ -16,7 +16,7 @@ import {
 import { roleLabel } from '../format.js';
 
 export default function Users() {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, refresh } = useAuth();
   const toast = useToast();
 
   const [users, setUsers] = useState(null);
@@ -160,6 +160,8 @@ export default function Users() {
             setModalOpen(false);
             toast.success(message);
             setReloadKey((n) => n + 1);
+            // Editing your own account can change your employee link, so reload the session.
+            if (editing?.id === currentUser.id) refresh();
           }}
         />
       ) : null}

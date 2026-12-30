@@ -27,9 +27,14 @@ const EMPLOYEE_SELECT = `
   LEFT JOIN employees m ON m.id = e.reporting_manager_id
 `;
 
+/** Reads a yes/no value from JSON or CSV: 1 or 0, the fallback when blank, null when unrecognised. */
 const toFlag = (value, fallback = 1) => {
-  if (value === undefined) return fallback;
-  return value === true || value === 1 || value === '1' || value === 'true' ? 1 : 0;
+  if (value === undefined || value === null) return fallback;
+  const text = String(value).trim().toLowerCase();
+  if (text === '') return fallback;
+  if (['1', 'true', 'yes', 'y'].includes(text)) return 1;
+  if (['0', 'false', 'no', 'n'].includes(text)) return 0;
+  return null;
 };
 
 function validateEmployee(body) {
@@ -74,6 +79,19 @@ function validateEmployee(body) {
   if (!EMPLOYEE_STATUSES.includes(data.status)) errors.push('Employee status is invalid.');
   if (data.status === 'Resigned' && !data.exit_date) {
     errors.push('An exit date is required when marking an employee as Resigned.');
+  }
+  if (data.status !== 'Resigned' && data.exit_date) {
+    errors.push('An exit date can only be set when the status is Resigned.');
+  }
+  if (isDateStr(data.exit_date) && isDateStr(data.joining_date) && data.exit_date < data.joining_date) {
+    errors.push('Exit date cannot be before the joining date.');
+  }
+  for (const [field, label] of [
+    ['pf_enabled', 'PF'],
+    ['esi_enabled', 'ESI'],
+    ['pt_enabled', 'Professional tax']
+  ]) {
+    if (data[field] === null) errors.push(`${label} setting must be yes or no.`);
   }
   if (!Number.isFinite(data.monthly_salary) || data.monthly_salary < 0) {
     errors.push('Monthly salary must be a number of 0 or more.');
@@ -567,9 +585,14 @@ router.delete('/:id', requireRole('admin'), (req, res) => {
 
   // The record's linked portal account must not be the caller's own login; deleting the employee
   // would cascade-delete the signed-in admin's user row and bypass the user self-delete guard.
-  const linkedAccount = db.prepare('SELECT id, is_owner, active FROM users WHERE employee_id = ?').get(id);
+  const linkedAccount = db.prepare('SELECT id, role, is_owner, active FROM users WHERE employee_id = ?').get(id);
   if (linkedAccount && linkedAccount.id === req.user.id) {
     return res.status(400).json({ error: 'You cannot delete your own account through the employee record.' });
+  }
+
+  // R1: deleting the employee also deletes the linked login, so the same owner-only rule applies.
+  if (linkedAccount && ['hr', 'admin'].includes(linkedAccount.role) && !req.user.isOwner) {
+    return res.status(403).json({ error: 'Only a company owner can delete an HR or administrator employee.' });
   }
 
   // N1: deleting the employee removes its linked login, so only a company owner may delete an

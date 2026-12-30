@@ -24,6 +24,7 @@ import {
   formatMinutes,
   formatMonth,
   formatWeekday,
+  isEmployedOn,
   todayStr
 } from '../format.js';
 
@@ -66,8 +67,11 @@ function AttendanceLegend() {
 
 function AttendanceRegister() {
   const [month, setMonth] = useState(currentMonth());
-  const [employees, setEmployees] = useState(null);
-  const [records, setRecords] = useState(null);
+  const [loaded, setLoaded] = useState(null);
+  // Another month's data is treated as not loaded, so it never appears under this month's name.
+  const current = loaded?.month === month ? loaded : null;
+  const employees = current?.employees ?? null;
+  const records = current?.records ?? null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -80,8 +84,12 @@ function AttendanceRegister() {
     Promise.all([api('/employees'), api(`/attendance?month=${month}`)])
       .then(([empRes, attRes]) => {
         if (!active) return;
-        setEmployees(empRes.items.filter((e) => e.status !== 'Resigned'));
-        setRecords(attRes.records);
+        setLoaded({
+          month,
+          // Staff who left during or after this month still belong in its register.
+          employees: empRes.items.filter((e) => isEmployedOn(e, `${month}-01`)),
+          records: attRes.records
+        });
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -117,7 +125,7 @@ function AttendanceRegister() {
     return list;
   }, [month, today]);
 
-  const isFirstLoad = loading && (!employees || !records);
+  const isFirstLoad = !current && !error;
 
   return (
     <>
@@ -137,6 +145,7 @@ function AttendanceRegister() {
         </div>
       ) : employees && records ? (
         <>
+          {error ? <Alert>{error}</Alert> : null}
           <div className="att-toolbar">
             <AttendanceLegend />
             <span className="filter-count" role="status">
@@ -374,7 +383,8 @@ function AttendanceModal({ cell, onClose, onSaved }) {
 
 function MyAttendance() {
   const [month, setMonth] = useState(currentMonth());
-  const [records, setRecords] = useState(null);
+  const [loaded, setLoaded] = useState(null);
+  const records = loaded?.month === month ? loaded.records : null;
   const [todayInfo, setTodayInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -387,7 +397,7 @@ function MyAttendance() {
     Promise.all([api(`/attendance?month=${month}`), api('/attendance/today')])
       .then(([monthRes, todayRes]) => {
         if (!active) return;
-        setRecords(monthRes.records);
+        setLoaded({ month, records: monthRes.records });
         setTodayInfo(todayRes);
       })
       .catch((err) => {
@@ -421,7 +431,7 @@ function MyAttendance() {
     setReloadKey((n) => n + 1);
   }
 
-  const isFirstLoad = loading && (!records || !todayInfo);
+  const isFirstLoad = (!records || !todayInfo) && !error;
   const hasRecords = (records || []).length > 0;
 
   return (
@@ -438,6 +448,7 @@ function MyAttendance() {
         <LoadingBlock label="Loading your attendance" />
       ) : (
         <>
+          {error ? <Alert>{error}</Alert> : null}
           <div className="dash-grid" style={{ marginBottom: 16 }}>
             <div className="col-5">
               <CheckInCard

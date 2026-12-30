@@ -13,6 +13,11 @@ export function todayStr() {
   return toDateStr(new Date());
 }
 
+/** A person is employed up to and including their exit date (same rule as the server). */
+export function isEmployedOn(employee, date = todayStr()) {
+  return employee.status !== 'Resigned' || Boolean(employee.exit_date && employee.exit_date >= date);
+}
+
 export function currentMonth() {
   return todayStr().slice(0, 7);
 }

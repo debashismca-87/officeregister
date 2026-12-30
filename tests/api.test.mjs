@@ -1848,12 +1848,12 @@ try {
 
   const hrResignOwner = await call('PUT', `/employees/${n3EmpId}`, {
     token: hr,
-    body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: '2026-01-01', exit_reason: 'Lockout' })
+    body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: n3EmpDetail.joining_date, exit_reason: 'Lockout' })
   });
   check('HR cannot change status or exit date of an owner/administrator employee (403)', hrResignOwner.status === 403, JSON.stringify(hrResignOwner.data));
   const admin2ResignOwner = await call('PUT', `/employees/${n3EmpId}`, {
     token: admin2,
-    body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: '2026-01-02', exit_reason: 'Lockout' })
+    body: fullEmployeePayload(n3EmpDetail, { status: 'Resigned', exit_date: n3EmpDetail.joining_date, exit_reason: 'Lockout' })
   });
   check('non-owner admin cannot change status or exit date of an owner/administrator employee (403)', admin2ResignOwner.status === 403, JSON.stringify(admin2ResignOwner.data));
   const n3EmpAfterAttempts = await call('GET', `/employees/${n3EmpId}`, { token: hr });

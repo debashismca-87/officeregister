@@ -340,7 +340,7 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
   let status = row.status;
   if (body.status !== undefined) {
     const nextStatus = str(body.status);
-    if (!(nextStatus in STATUS_RANK)) return res.status(400).json({ error: 'Payslip status is invalid.' });
+    if (!Object.hasOwn(STATUS_RANK, nextStatus)) return res.status(400).json({ error: 'Payslip status is invalid.' });
     if (STATUS_RANK[nextStatus] < STATUS_RANK[row.status]) {
       return res.status(400).json({ error: 'Payslip status cannot move backwards.' });
     }

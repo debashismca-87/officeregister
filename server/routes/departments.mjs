@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole } from '../auth.mjs';
 import { str } from '../util.mjs';
+import { logAudit } from '../audit.mjs';
 
 const router = Router();
 router.use(authRequired);
@@ -42,6 +43,7 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
       'SELECT d.*, 0 AS employee_count FROM departments d WHERE d.id = ?'
     )
     .get(Number(result.lastInsertRowid));
+  logAudit(req, 'created department', 'Department', department.id, `${data.name} (${data.code})`);
   res.status(201).json({ department });
 });
 
@@ -73,6 +75,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
        FROM departments d WHERE d.id = ?`
     )
     .get(id);
+  logAudit(req, 'updated department', 'Department', id, `${data.name} (${data.code})`);
   res.json({ department });
 });
 
@@ -89,6 +92,7 @@ router.delete('/:id', requireRole('admin'), (req, res) => {
   }
 
   db.prepare('DELETE FROM departments WHERE id = ?').run(id);
+  logAudit(req, 'deleted department', 'Department', id, `${existing.name} (${existing.code})`);
   res.json({ message: 'Department deleted.' });
 });
 

@@ -72,6 +72,10 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
   const valid = [];
   rows.forEach((raw, index) => {
     const rowNumber = index + 2;
+    if (!raw || typeof raw !== 'object') {
+      errors.push({ row: rowNumber, message: 'Row is empty or unreadable.' });
+      return;
+    }
     const date = str(raw.date || raw.holiday_date);
     const name = str(raw.name || raw.holiday || raw.title).slice(0, 120);
     const type = HOLIDAY_TYPES.includes(str(raw.type)) ? str(raw.type) : 'Public Holiday';

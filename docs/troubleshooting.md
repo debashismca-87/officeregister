@@ -76,11 +76,11 @@ Setting a new password on a portal user sets `must_change_password = 1` and incr
 ### Database file location and "I want to start fresh"
 
 - File: `server/data/officeregister.db` (override with `DB_PATH`).
-- Reset everything and re-seed demo data: `npm run seed` (wipes all tables — back up first with `npm run backup`).
+- Reset everything and re-seed demo data: `npm run seed -- --force` (backs up, then wipes all tables). Without `--force` it refuses when data exists.
 
 ### Schema error after pulling a newer version (e.g., `CHECK constraint failed` on `Comp Off`)
 
-Startup migrations should handle this automatically: the `leave_requests` table is rebuilt to allow `Comp Off`, with existing rows copied. If the server was upgraded while an old DB was opened read-only or the rebuild was interrupted, the simplest fix is `npm run seed` for demo data, or manually rebuild using the SQL in [Database → migrations](./database.md#migrations-and-schema-evolution).
+Startup migrations should handle this automatically: the `leave_requests` table is rebuilt to allow `Comp Off`, with existing rows copied. If the server was upgraded while an old DB was opened read-only or the rebuild was interrupted, the simplest fix is `npm run seed -- --force` for demo data, or manually rebuild using the SQL in [Database → migrations](./database.md#migrations-and-schema-evolution).
 
 ### `database is locked` / SQLITE_BUSY
 
@@ -116,7 +116,7 @@ Common reasons:
 
 - `You have already checked in today.` / `You have already checked out today.` — one check-in and one check-out per employee per day.
 - `Check in before checking out.` — no check-in record for today.
-- `You are on approved leave today.` — check-in is blocked while an approved leave covers today; the attendance record is already marked for you by the approval.
+- `You are on approved leave today.` — check-in is blocked while an approved full-day leave covers today (half-day leave allows check-in); the attendance record is already marked for you by the approval.
 - `Your portal account is not linked to an employee profile.` — link the user to an employee under Portal users.
 - `Your employment has ended. Check-in is only available up to and including your exit date.` — the employee is Resigned and today is after their exit date. Resigned staff serving notice (exit date today or later) **can** check in up to and including their exit date (N5).
 

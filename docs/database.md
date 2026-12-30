@@ -7,7 +7,7 @@ Schema is created in `server/db.mjs` with `CREATE TABLE IF NOT EXISTS`, followed
 ## Conventions
 
 - **Dates** — `YYYY-MM-DD` strings (local calendar dates).
-- **Timestamps** — `YYYY-MM-DD HH:MM:SS` local strings (`datetime('now')` defaults, `nowStamp()` helper); `processed_at`, `locked_at`, `reviewed_at`, `done_at`, `uploaded_at`, `completed_at` follow this.
+- **Timestamps** — `YYYY-MM-DD HH:MM:SS` local strings from the `nowStamp()` helper. The `datetime('now')` column defaults are **UTC**, so inserts whose stamp is shown to users pass `nowStamp()` explicitly; `processed_at`, `locked_at`, `reviewed_at`, `done_at`, `uploaded_at`, `completed_at` follow this.
 - **Months** — `YYYY-MM` for payroll and payroll locks.
 - **Times** — `HH:MM` (24-hour) for check-in/check-out.
 - **Money** — SQLite `REAL`, rounded to 2 decimals where derived (INR, integer rupees in practice).
@@ -275,7 +275,7 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
 - `resetAll` temporarily disables foreign keys, `DELETE FROM` every table (children first: onboarding_tasks, onboardings, employee_documents, notifications, audit_log, payroll_locks, holidays, payroll, leave_requests, attendance, users, employees, departments), clears `sqlite_sequence` (so AUTOINCREMENT ids restart at 1 and employee codes restart at `EMP-0001`), re-enables foreign keys.
 - `seedAll` runs one transaction: holidays → departments → employees (+ reporting manager updates) → users → leave requests → attendance (two months, using approved leaves) → payroll (previous two months Paid) → onboarding (Manas completed, Nisha 7/10) → documents (two sample text docs) → notifications (3 demo rows).
 - All seed dates are computed from **today**, so demos stay relevant whenever you seed.
-- `npm run seed` runs `server/seed-cli.mjs`, calls `seedAll` and prints a count summary.
+- `npm run seed` runs `server/seed-cli.mjs`, refuses when data exists unless `--force` is given (then backs up first), calls `seedAll` and prints a count summary.
 
 ## Backup and restore
 

@@ -20,7 +20,7 @@ Complete documentation lives in [`docs/`](./docs/README.md):
 | [docs/features.md](./docs/features.md) | Full user guide for Admin/HR and Employee roles, notifications, documents, payroll, onboarding, reports |
 | [docs/api-reference.md](./docs/api-reference.md) | Every REST endpoint, permissions, payloads, responses, errors, import formats, examples |
 | [docs/business-rules.md](./docs/business-rules.md) | Holidays-aware working days, leave/half-day/comp-off rules, statutory payroll formulas, onboarding rules, notifications & audit catalogues |
-| [docs/testing.md](./docs/testing.md) | 295-check integration suite, UI regression tests, CI, design check, manual QA checklist |
+| [docs/testing.md](./docs/testing.md) | 326-check API suite, UI regression tests, CI, design check, manual QA checklist |
 | [docs/ui-design.md](./docs/ui-design.md) | Product UI conventions, tokens summary, responsive/print/accessibility, design check status |
 | [docs/troubleshooting.md](./docs/troubleshooting.md) | Common problems and fixes |
 
@@ -58,10 +58,10 @@ npm start       # serves API + built client from http://localhost:4000
 | `npm run dev:client` | Vite client only |
 | `npm run build` | Builds `client/dist` |
 | `npm start` | Serves the built client and API from port 4000 (requires `JWT_SECRET`) |
-| `npm run seed` | Resets the database and re-seeds demo data relative to today's date |
+| `npm run seed` | Seeds demo data into an empty database. If the database has data it refuses; `npm run seed -- --force` backs it up, then replaces everything |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, optional `--name`, `--password`, `--force`) |
-| `npm test` | Boots an isolated test server + database and runs 295 API integration checks |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (27 checks, 5 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
+| `npm test` | Boots an isolated test server + database and runs 326 API checks (295 integration, 31 regression) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (32 checks, 6 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
 | `npm run backup` | Writes a consistent SQLite backup to `server/data/backups/` using `VACUUM INTO` |
 
 CI workflow in `.github/workflows/ci.yml` builds the client and runs `npm test` on push/PR.
@@ -224,5 +224,5 @@ For production use: set `JWT_SECRET`, run behind HTTPS, create the first admin w
 
 ## Data reset & migrations
 
-- `npm run seed` wipes and re-seeds everything relative to today's date (it is also what runs in dev when the database is empty and `SEED_DEMO_DATA` is enabled): 6 departments, 20 employees (with reporting managers, probation/confirmation dates, one exit record), 5 portal users, public/company holidays, ~2 months of attendance (with late/overtime variation), 14 leave requests (half-day, Comp Off, on-leave-today cases), paid payroll for the previous two months, onboarding checklists for recent joiners (one completed, one in progress), sample documents and notifications. The current month's payroll is left ungenerated so you can try the generate workflow.
-- Databases created by older versions are upgraded on startup: new columns are added via `ALTER TABLE` and the `leave_requests` table is rebuilt safely (preserving rows) to allow the `Comp Off` leave type. If the leave-type rebuild is interrupted, run `npm run seed` to recreate demo data.
+- `npm run seed` (with `-- --force` when data exists) wipes and re-seeds everything relative to today's date (it is also what runs in dev when the database is empty and `SEED_DEMO_DATA` is enabled): 6 departments, 20 employees (with reporting managers, probation/confirmation dates, one exit record), 5 portal users, public/company holidays, ~2 months of attendance (with late/overtime variation), 14 leave requests (half-day, Comp Off, on-leave-today cases), paid payroll for the previous two months, onboarding checklists for recent joiners (one completed, one in progress), sample documents and notifications. The current month's payroll is left ungenerated so you can try the generate workflow.
+- Databases created by older versions are upgraded on startup: new columns are added via `ALTER TABLE` and the `leave_requests` table is rebuilt safely (preserving rows) to allow the `Comp Off` leave type. If the leave-type rebuild is interrupted on a demo database, run `npm run seed -- --force` to recreate demo data.

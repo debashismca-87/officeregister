@@ -30,7 +30,9 @@ function PayrollRegister() {
   const { user } = useAuth();
   const toast = useToast();
   const [month, setMonth] = useState(currentMonth());
-  const [data, setData] = useState(null);
+  const [loaded, setLoaded] = useState(null);
+  // Only ever show figures for the selected month; another month's data is treated as not loaded.
+  const data = loaded?.month === month ? loaded : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -49,7 +51,7 @@ function PayrollRegister() {
     setError('');
     api(`/payroll?month=${month}`)
       .then((res) => {
-        if (active) setData(res);
+        if (active) setLoaded(res);
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -158,7 +160,7 @@ function PayrollRegister() {
     toast.success('Payroll register exported.');
   }
 
-  const isFirstLoad = loading && !data;
+  const isFirstLoad = !data && !error;
   const hasRows = Boolean(data && data.rows.length > 0);
   const locked = Boolean(data?.locked);
   const missing = data ? Math.max(0, data.activeEmployees - data.rows.length) : 0;
@@ -295,7 +297,7 @@ function PayrollRegister() {
               type="button"
               className="btn btn-primary"
               onClick={() => setGenerateOpen(true)}
-              disabled={locked}
+              disabled={!data || locked}
               title={locked ? 'Unlock the month before generating payslips' : undefined}
             >
               <Plus size={16} aria-hidden="true" /> Generate payroll
@@ -310,6 +312,7 @@ function PayrollRegister() {
         <SkeletonTable rows={7} cols={7} label="Loading payroll" />
       ) : data ? (
         <>
+          {error ? <Alert>{error}</Alert> : null}
           <section className="overview-strip" aria-label="Payroll totals">
             {metrics.map((metric) => (
               <div key={metric.label} className="metric">

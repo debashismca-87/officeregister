@@ -74,10 +74,10 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `npm run dev:client` | Vite client only |
 | `npm run build` | Production build into `client/dist` |
 | `npm start` | Serves the built client and API from :4000 (requires `JWT_SECRET`) |
-| `npm run seed` | **Resets** the database and re-seeds demo data relative to today |
+| `npm run seed` | Seeds demo data into an empty database; needs `-- --force` when data exists, and then backs up before **replacing everything** |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, `--name`, `--password`, `--force`, or `ADMIN_*` env vars) |
-| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks (derived from the current date; see Testing → date simulations) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (27 checks, 5 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
+| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 (derived from the current date; see Testing → date simulations) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (32 checks, 6 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
 | `npm run backup` | Writes a consistent copy of the database to `server/data/backups/officeregister-<timestamp>.db` via `VACUUM INTO` |
 
 ## Environment variables
@@ -126,7 +126,7 @@ Notes:
 | Documents | Two sample text documents (Priya's offer letter, Ananya's masked ID proof) |
 | Notifications | One read payroll notification for admin, one unread leave notification for HR, one unread payslip notification for Priya |
 
-> **Warning:** `npm run seed` permanently deletes all rows in every table before re-seeding. Use `npm run backup` first if you have data to keep.
+> **Warning:** seeding deletes all rows in every table. `npm run seed` therefore refuses to run when the database has data. `npm run seed -- --force` writes a backup to a `backups` folder beside the database, then replaces everything.
 
 ## Backups and restore
 
@@ -147,7 +147,7 @@ Startup migrations run automatically in `server/db.mjs`:
 - Missing tables are created (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`).
 - If the existing `leave_requests` table's CHECK constraint does not allow the `Comp Off` leave type, the table is rebuilt in a transaction (`leave_requests` → `leave_requests_legacy` → new table → copy rows → drop legacy). Rows are preserved; `half_day` defaults to 0 for old rows.
 
-No manual migration command is needed. If you only want fresh demo data, run `npm run seed`.
+No manual migration command is needed. If you only want fresh demo data, run `npm run seed -- --force`.
 
 ## First five minutes (suggested tour)
 

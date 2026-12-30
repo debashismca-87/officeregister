@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
-import { authRequired, hashPassword, requireRole } from '../auth.mjs';
+import { authRequired, hashPassword, isSoleActiveOwner, requireRole } from '../auth.mjs';
 import { ROLES, isValidEmail, str } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
 
@@ -102,9 +102,10 @@ router.patch('/:id', (req, res) => {
   const roleChanged = next.role !== existing.role;
   const employeeLinkChanged = (next.employee_id ?? null) !== (existing.employee_id ?? null);
 
-  // N2: nobody may change their own employee link; only a company owner may change the role or
+  // N2: nobody may change their own employee link, except a sole active owner, who has nobody
+  // else to do it (R2) and already approves their own leave and pay (Q9). Only a company owner may change the role or
   // employee link of an HR/administrator account, or grant an HR/administrator role.
-  if (id === req.user.id && employeeLinkChanged) {
+  if (id === req.user.id && employeeLinkChanged && !isSoleActiveOwner(req.user)) {
     return res.status(400).json({ error: 'You cannot change your own employee link.' });
   }
   if (
@@ -189,6 +190,9 @@ router.patch('/:id', (req, res) => {
   if (existing.is_owner !== nextIsOwner) {
     changes.push(nextIsOwner ? 'granted company owner' : 'removed company owner status');
   }
+  if (employeeLinkChanged) {
+    changes.push(next.employee_id ? `linked to employee #${next.employee_id}` : 'unlinked from employee');
+  }
   if (passwordReset) changes.push('password reset (must change at next sign-in)');
   logAudit(req, 'updated portal user', 'User', id, `${next.name}${changes.length ? ` — ${changes.join(', ')}` : ''}`);
 
@@ -199,13 +203,18 @@ router.patch('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
   const id = Number(req.params.id);
   if (id === req.user.id) return res.status(400).json({ error: 'You cannot delete your own account.' });
-  const existing = db.prepare('SELECT id, name, email, is_owner, active FROM users WHERE id = ?').get(id);
+  const existing = db.prepare('SELECT id, name, email, role, is_owner, active FROM users WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Portal account not found.' });
 
   // N1: only a company owner may delete a company owner's account, and the last active owner
   // can never be removed.
   if (existing.is_owner && !req.user.isOwner) {
     return res.status(403).json({ error: "Only a company owner can delete a company owner's account." });
+  }
+  // R1: the pay rules depend on the linked login's role, so removing an HR/administrator login
+  // would lift their owner-only protection.
+  if (['hr', 'admin'].includes(existing.role) && !req.user.isOwner) {
+    return res.status(403).json({ error: 'Only a company owner can delete HR and administrator accounts.' });
   }
   if (existing.is_owner && existing.active) {
     const otherActiveOwners = db

@@ -24,25 +24,25 @@ function managerDashboard(res) {
   const { start, end } = monthBounds(month);
 
   const activeEmployees = db
-    .prepare("SELECT COUNT(*) AS c FROM employees WHERE status != 'Resigned'")
-    .get().c;
+    .prepare("SELECT COUNT(*) AS c FROM employees WHERE status != 'Resigned' OR exit_date >= ?")
+    .get(today).c;
   const departments = db.prepare('SELECT COUNT(*) AS c FROM departments').get().c;
 
   const departmentDistribution = db
     .prepare(
       `SELECT d.name, d.code, COUNT(e.id) AS count
        FROM departments d
-       LEFT JOIN employees e ON e.department_id = d.id AND e.status != 'Resigned'
+       LEFT JOIN employees e ON e.department_id = d.id AND (e.status != 'Resigned' OR e.exit_date >= ?)
        GROUP BY d.id ORDER BY count DESC, d.name`
     )
-    .all();
+    .all(today);
 
   const attendanceToday = { Present: 0, WFH: 0, 'Half Day': 0, Leave: 0, Absent: 0 };
   const todayRows = db
     .prepare(
       `SELECT a.status, COUNT(*) AS c
        FROM attendance a JOIN employees e ON e.id = a.employee_id
-       WHERE a.date = ? AND e.status != 'Resigned' GROUP BY a.status`
+       WHERE a.date = ? AND (e.status != 'Resigned' OR e.exit_date >= a.date) GROUP BY a.status`
     )
     .all(today);
   for (const row of todayRows) attendanceToday[row.status] = Number(row.c);
@@ -73,9 +73,9 @@ function managerDashboard(res) {
       `SELECT e.id, e.first_name, e.last_name, e.employee_code, e.designation, e.joining_date,
               d.name AS department_name, d.code AS department_code
        FROM employees e LEFT JOIN departments d ON d.id = e.department_id
-       WHERE e.status != 'Resigned' ORDER BY e.joining_date DESC, e.id DESC LIMIT 5`
+       WHERE (e.status != 'Resigned' OR e.exit_date >= ?) ORDER BY e.joining_date DESC, e.id DESC LIMIT 5`
     )
-    .all();
+    .all(today);
 
   const trendDays = [];
   let cursor = today;
@@ -87,7 +87,7 @@ function managerDashboard(res) {
     .prepare(
       `SELECT a.date, a.status, COUNT(*) AS c
        FROM attendance a JOIN employees e ON e.id = a.employee_id
-       WHERE a.date BETWEEN ? AND ? AND e.status != 'Resigned'
+       WHERE a.date BETWEEN ? AND ? AND (e.status != 'Resigned' OR e.exit_date >= a.date)
        GROUP BY a.date, a.status`
     )
     .all(trendDays[0], trendDays[trendDays.length - 1]);
@@ -147,7 +147,7 @@ function managerDashboard(res) {
          SUM(CASE WHEN a.status IN ('Present', 'WFH') THEN 1 WHEN a.status = 'Half Day' THEN 0.5 ELSE 0 END) AS credit,
          SUM(CASE WHEN a.status IN ('Present', 'WFH', 'Half Day', 'Absent') THEN 1 ELSE 0 END) AS base
        FROM attendance a JOIN employees e ON e.id = a.employee_id
-       WHERE a.date BETWEEN ? AND ? AND e.status != 'Resigned'`
+       WHERE a.date BETWEEN ? AND ? AND (e.status != 'Resigned' OR e.exit_date >= a.date)`
     )
     .get(start, end);
   const attendanceRate =
@@ -158,9 +158,9 @@ function managerDashboard(res) {
     .prepare(
       `SELECT e.id, e.first_name, e.last_name, d.code AS department_code
        FROM employees e LEFT JOIN departments d ON d.id = e.department_id
-       WHERE e.status != 'Resigned' ORDER BY e.first_name, e.last_name`
+       WHERE (e.status != 'Resigned' OR e.exit_date >= ?) ORDER BY e.first_name, e.last_name`
     )
-    .all();
+    .all(today);
   const todayRecords = db
     .prepare('SELECT employee_id, status, check_in FROM attendance WHERE date = ?')
     .all(today);

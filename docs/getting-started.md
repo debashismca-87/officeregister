@@ -156,19 +156,7 @@ The script refuses a damaged file, and refuses while the portal is running on th
 
 ## Going live
 
-1. Copy `.env.example` to `.env` and set `JWT_SECRET`, `HOST`, `TRUST_PROXY` and `BACKUP_COPY_DIR`.
-2. Put an HTTPS proxy in front. With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) on the same machine, the whole configuration is:
-
-   ```
-   portal.example.com {
-     reverse_proxy 127.0.0.1:4000
-   }
-   ```
-
-3. Run `npm ci`, `npm run build` and `npm start` under a service manager, so the portal starts again after a reboot.
-4. Check that `/api/health` answers over HTTPS. It returns 503 if the database cannot be read.
-5. Do one practice restore on another computer.
-6. Read [Accounting rules](./accounting-rules.md) and have the first payroll checked.
+[Deploy to a cloud server](./deploy.md) has every step: server, HTTPS, automatic start, moving your data, backups and updates.
 
 ## Upgrading a database from an earlier version
 

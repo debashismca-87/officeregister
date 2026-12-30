@@ -20,6 +20,7 @@ Complete documentation lives in [`docs/`](./docs/README.md):
 | [docs/features.md](./docs/features.md) | Full user guide for Admin/HR and Employee roles, notifications, documents, payroll, onboarding, reports |
 | [docs/api-reference.md](./docs/api-reference.md) | Every REST endpoint, permissions, payloads, responses, errors, import formats, examples |
 | [docs/business-rules.md](./docs/business-rules.md) | Holidays-aware working days, leave/half-day/comp-off rules, statutory payroll formulas, onboarding rules, notifications & audit catalogues |
+| [docs/deploy.md](./docs/deploy.md) | Put the portal on a cloud server: HTTPS, automatic start, backups, updates |
 | [docs/accounting-rules.md](./docs/accounting-rules.md) | PF, ESI and professional tax: rules, sources, and what to confirm before filing |
 | [docs/testing.md](./docs/testing.md) | 487-check API suite, UI regression tests, CI, design check, manual QA checklist |
 | [docs/ui-design.md](./docs/ui-design.md) | Product UI conventions, tokens summary, responsive/print/accessibility, design check status |

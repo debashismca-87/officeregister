@@ -1,0 +1,28 @@
+# systemd service for the portal. Installation steps: docs/deploy.md
+[Unit]
+Description=Chakraborty Enterprise portal
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=officeregister
+Group=officeregister
+WorkingDirectory=/opt/officeregister
+# Attendance and payroll use the server's own date and time.
+Environment=TZ=Asia/Kolkata NODE_ENV=production
+ExecStart=/usr/bin/node --env-file=.env server/index.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# The portal may write only to its data folder. To use BACKUP_COPY_DIR, add a second
+# ReadWritePaths line for it with: sudo systemctl edit officeregister
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/officeregister
+
+[Install]
+WantedBy=multi-user.target

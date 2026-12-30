@@ -85,6 +85,8 @@ Deleting an employee (admin only) removes: linked `users` rows (explicit delete 
 | `employee_id` | INTEGER → employees(id) ON DELETE SET NULL | At most one account per employee (checked on create/update) |
 | `active` | INTEGER NOT NULL DEFAULT 1 | Inactive accounts cannot sign in (401/403) |
 | `must_change_password` | INTEGER NOT NULL DEFAULT 0 | Set to 1 on creation and password reset; cleared by change-password |
+| `is_owner` | INTEGER NOT NULL DEFAULT 0 | Company owner flag (admin users only): approves HR/admin leave and pay-related actions, manages other owners |
+| `token_version` | INTEGER NOT NULL DEFAULT 0 | JWT `tv` claim must match; incremented on password change/reset to invalidate older sessions |
 | `created_at` | TEXT | |
 
 ### `attendance`
@@ -258,7 +260,7 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
    - drop `leave_requests_legacy`, `COMMIT`, `PRAGMA foreign_keys = ON`
 3. **`ensureColumn(table, column, ddl)`** — checks `PRAGMA table_info(table)` and runs `ALTER TABLE ... ADD COLUMN` when missing:
    - `employees`: `reporting_manager_id`, `probation_end_date`, `confirmation_date`, `exit_date`, `exit_reason`, `photo`, `pf_enabled`, `esi_enabled`, `pt_enabled`
-   - `users`: `must_change_password`
+   - `users`: `must_change_password`, `is_owner` (existing DBs: earliest admin promoted to owner once when added), `token_version`
    - `leave_requests`: `half_day`
    - `payroll`: `bonus`, `arrears`, `pf`, `esi`, `professional_tax`, `tds`, `other_deductions`, `payment_date`
 4. New tables (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`) are created by step 1 for old databases automatically.

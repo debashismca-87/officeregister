@@ -176,6 +176,17 @@ export default function EmployeeForm({ mode }) {
 
   const managerOptions = managers.filter((emp) => String(emp.id) !== String(id));
 
+  // Owner decision Q1: pay fields cannot be changed for yourself, and pay changes for
+  // HR/administrator records require a company owner.
+  const editingSelf = isEdit && user.employeeId != null && String(user.employeeId) === String(id);
+  const staffTarget = Boolean(login && (login.role === 'admin' || login.role === 'hr'));
+  const payLocked = isEdit && (editingSelf || (staffTarget && !user.isOwner));
+  const payLockReason = editingSelf
+    ? 'You cannot change your own salary or statutory settings.'
+    : staffTarget
+      ? 'Only a company owner can change salary and statutory settings for HR and administrators.'
+      : '';
+
   return (
     <>
       <PageHeader
@@ -400,7 +411,11 @@ export default function EmployeeForm({ mode }) {
           </div>
           <div className="panel-body">
             <div className="form-grid">
-              <Field label="Monthly salary (₹)" htmlFor="monthly_salary" hint="Used as the basic salary when payroll is generated.">
+              <Field
+                label="Monthly salary (₹)"
+                htmlFor="monthly_salary"
+                hint={payLocked ? payLockReason : 'Used as the basic salary when payroll is generated.'}
+              >
                 <input
                   id="monthly_salary"
                   className="input"
@@ -409,6 +424,7 @@ export default function EmployeeForm({ mode }) {
                   step="1"
                   value={form.monthly_salary}
                   onChange={update('monthly_salary')}
+                  disabled={payLocked}
                   required
                 />
               </Field>
@@ -421,6 +437,7 @@ export default function EmployeeForm({ mode }) {
                       type="checkbox"
                       checked={form.pf_enabled}
                       onChange={toggleFlag('pf_enabled')}
+                      disabled={payLocked}
                     />
                     <span>Provident Fund (PF 12%, cap ₹1,800)</span>
                   </label>
@@ -430,6 +447,7 @@ export default function EmployeeForm({ mode }) {
                       type="checkbox"
                       checked={form.esi_enabled}
                       onChange={toggleFlag('esi_enabled')}
+                      disabled={payLocked}
                     />
                     <span>ESI (0.75% when gross ≤ ₹21,000)</span>
                   </label>
@@ -439,12 +457,15 @@ export default function EmployeeForm({ mode }) {
                       type="checkbox"
                       checked={form.pt_enabled}
                       onChange={toggleFlag('pt_enabled')}
+                      disabled={payLocked}
                     />
                     <span>Professional tax (₹200 when gross ≥ ₹15,000)</span>
                   </label>
                 </div>
                 <p className="field-hint">
-                  Defaults are applied when payroll is generated; amounts can be adjusted per payslip.
+                  {payLocked
+                    ? payLockReason
+                    : 'Defaults are applied when payroll is generated; amounts can be adjusted per payslip.'}
                 </p>
               </div>
             </div>
@@ -518,7 +539,7 @@ export default function EmployeeForm({ mode }) {
                     <Field
                       label="Temporary password"
                       htmlFor="login_password"
-                      hint="At least 6 characters. Share it with the employee securely."
+                      hint="At least 10 characters. Share it with the employee securely."
                     >
                       <input
                         id="login_password"
@@ -528,7 +549,7 @@ export default function EmployeeForm({ mode }) {
                         value={loginPassword}
                         onChange={(event) => setLoginPassword(event.target.value)}
                         required
-                        minLength={6}
+                        minLength={10}
                       />
                     </Field>
                   </div>

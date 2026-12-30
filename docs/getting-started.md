@@ -61,9 +61,9 @@ npm run create-admin -- --email you@example.com --name "Your Name" --password "<
 # or supply ADMIN_EMAIL / ADMIN_NAME / ADMIN_PASSWORD as environment variables
 ```
 
-The script works without `JWT_SECRET`, refuses an existing email, and refuses to create another admin while an active admin already exists unless `--force` is passed. It sets `must_change_password` for generated passwords; when you supply the password yourself no forced change is applied.
+The script works without `JWT_SECRET`, refuses an existing email, and refuses to create another admin while an active admin already exists unless `--force` is passed. The created account is also marked as the **company owner** (`is_owner = 1`; owners approve HR/administrator leave and pay changes and can designate other admins as owners). Passwords must be at least 10 characters; the script sets `must_change_password` for generated passwords, and when you supply the password yourself no forced change is applied.
 
-To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 4000. Terminate HTTPS at the proxy.
+To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 4000. Terminate HTTPS at the proxy. Set `TRUST_PROXY` to the number of proxy hops (e.g. `1`) or the proxy's IP/CIDR list so rate limiting uses the real client IP; leave it unset otherwise so `X-Forwarded-For` cannot be spoofed.
 
 ## Scripts
 
@@ -76,8 +76,8 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `npm start` | Serves the built client and API from :4000 (requires `JWT_SECRET`) |
 | `npm run seed` | **Resets** the database and re-seeds demo data relative to today |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, `--name`, `--password`, `--force`, or `ADMIN_*` env vars) |
-| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 144 integration checks |
-| `npm run test:ui` | Runs the 3 browser regression tests in `tests/ui/` via `agent-browser` (skips cleanly if the CLI is not installed; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
+| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 231 integration checks |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (19 checks, 3 files) via `agent-browser` (skips cleanly if the CLI is not installed; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
 | `npm run backup` | Writes a consistent copy of the database to `server/data/backups/officeregister-<timestamp>.db` via `VACUUM INTO` |
 
 ## Environment variables
@@ -86,6 +86,7 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 |---|---|---|
 | `PORT` | `4000` | Port for the Express server |
 | `JWT_SECRET` | **required** | Signs JWT session tokens. The API server refuses to start without it (`server/require-env.mjs`). `npm run dev` passes a development-only value; `npm test` / `npm run test:ui` pass their own test values. |
+| `TRUST_PROXY` | unset | Express `trust proxy` setting when behind a reverse proxy: hop count like `1`, `true`, or proxy IP/CIDR list. Unset keeps the direct socket address (spoofed `X-Forwarded-For` ignored). |
 | `SEED_DEMO_DATA` | off | When `1`, `true` or `yes`, an empty database is seeded with demo data/accounts on startup. `npm run dev` and the test runners enable it; production leaves it unset. |
 | `DB_PATH` | `server/data/officeregister.db` | SQLite file location (directory must be writable; parent dir must exist) |
 
@@ -142,7 +143,7 @@ The backup script opens the database, runs `VACUUM INTO '<file>'` (a consistent 
 
 Startup migrations run automatically in `server/db.mjs`:
 
-- Missing columns are added with `ALTER TABLE ... ADD COLUMN` (employee fields for manager/probation/exit/photo/statutory flags, payroll breakdown columns, `users.must_change_password`, `leave_requests.half_day`).
+- Missing columns are added with `ALTER TABLE ... ADD COLUMN` (employee fields for manager/probation/exit/photo/statutory flags, payroll breakdown columns, `users.must_change_password`, `users.is_owner` — existing databases promote the earliest admin to owner once — `users.token_version`, `leave_requests.half_day`).
 - Missing tables are created (`holidays`, `notifications`, `audit_log`, `employee_documents`, `onboardings`, `onboarding_tasks`, `payroll_locks`).
 - If the existing `leave_requests` table's CHECK constraint does not allow the `Comp Off` leave type, the table is rebuilt in a transaction (`leave_requests` → `leave_requests_legacy` → new table → copy rows → drop legacy). Rows are preserved; `half_day` defaults to 0 for old rows.
 

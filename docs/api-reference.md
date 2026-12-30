@@ -20,14 +20,16 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | 201 | Created |
 | 400 | Validation error / bad body / invalid state transition inputs |
 | 401 | Missing/invalid/expired token, inactive account, bad login |
-| 403 | Authenticated but not allowed (role, ownership, or first-login restrictions enforced client-side) |
+| 403 | Authenticated but not allowed (role, ownership, first-login gate, self-approval/owner rules, or resigned-employee access restrictions) |
 | 404 | Resource not found |
 | 409 | Conflict — duplicate email/department/holiday, overlapping leave, locked month/payroll, cannot move status backwards, already checked in/out, already reviewed |
-| 413 | Request body too large (JSON limit 10 MB) |
-| 429 | Too many failed login attempts (10 per email+IP per 15 minutes) |
+| 413 | Request body too large (JSON limit 100 KB default; 10 MB on authenticated import/upload/photo routes) |
+| 429 | Too many failed login attempts (10 per email+IP, 30 per IP, per 15 minutes) |
 | 500 | Unexpected server error (details are logged server-side only) |
 
-- **Rate limiting:** only `POST /api/auth/login`. Successful login clears the counter for that email/IP.
+- **Rate limiting:** only `POST /api/auth/login`. A successful login clears the `ip|email` counter; the per-IP counter expires after its 15-minute window. `X-Forwarded-For` is ignored unless `TRUST_PROXY` is configured.
+- **Forced password change:** while `mustChangePassword` is true, every authenticated endpoint except `GET /auth/me` and `POST /auth/change-password` returns 403.
+- **Session invalidation:** tokens carry a version (`tv`); a password change or admin reset increments `users.token_version`, so older tokens return 401.
 
 ## Endpoint summary
 
@@ -35,8 +37,8 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 |---|---|---|---|
 | GET | `/health` | Public | `{ok, service}` + DB ping |
 | POST | `/auth/login` | Public | Sign in, returns token + user |
-| GET | `/auth/me` | Any | Current user + linked employee summary |
-| POST | `/auth/change-password` | Any | Change own password (clears must-change flag) |
+| GET | `/auth/me` | Any (also allowed while must-change or alumni) | Current user + linked employee summary; user includes `isOwner`, `employmentAccess`, `accessEndsAt` |
+| POST | `/auth/change-password` | Any (also allowed while must-change or alumni) | Change own password (≥ 10; clears must-change flag, increments token version, returns fresh `token`) |
 | GET | `/departments` | Any | List departments with employee counts |
 | POST | `/departments` | Manager | Create department |
 | PUT | `/departments/:id` | Manager | Update department |
@@ -67,16 +69,16 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | GET | `/leaves` | Any (scoped) | List leave requests |
 | GET | `/leaves/balance` | Any (scoped) | Per-year leave balances for an employee |
 | POST | `/leaves` | Any (linked/manager) | Apply for leave (self or on behalf) |
-| PATCH | `/leaves/:id/review` | Manager | Approve/reject a pending request |
+| PATCH | `/leaves/:id/review` | Manager | Approve/reject a pending request (never own; HR/admin target requires company owner) |
 | PATCH | `/leaves/:id/cancel` | Owner or Manager | Cancel a pending request |
 | GET | `/payroll` | Manager | Monthly payroll register + totals + lock |
 | GET | `/payroll/mine` | Employee-linked | Own payslips |
 | POST | `/payroll/generate` | Manager | Generate missing draft payslips for a month |
 | POST | `/payroll/lock` | Manager | Lock a month |
 | POST | `/payroll/unlock` | Admin | Unlock a month |
-| POST | `/payroll/mark-paid` | Manager | Mark all Processed payslips Paid |
-| PATCH | `/payroll/:id` | Manager | Edit payslip breakdown/status/notes |
-| DELETE | `/payroll/:id` | Manager | Delete a Draft payslip |
+| POST | `/payroll/mark-paid` | Manager | Mark all Processed payslips Paid (own/HR/admin rows require owner; not own) |
+| PATCH | `/payroll/:id` | Manager | Edit payslip breakdown/status/notes (not own; HR/admin payslips require company owner) |
+| DELETE | `/payroll/:id` | Manager | Delete a Draft payslip (not own; HR/admin payslips require company owner) |
 | GET | `/onboarding` | Manager | Onboarding workspace list |
 | GET | `/onboarding/mine` | Employee-linked | Own onboarding + tasks |
 | GET | `/onboarding/:employeeId` | Manager or self | Onboarding + tasks for an employee |
@@ -104,26 +106,26 @@ Response 200:
 ```json
 {
   "token": "<jwt>",
-  "user": { "id": 1, "name": "Sourav Chakraborty", "email": "admin@chakraborty.in", "role": "admin", "employeeId": null, "mustChangePassword": false }
+  "user": { "id": 1, "name": "Sourav Chakraborty", "email": "admin@chakraborty.in", "role": "admin", "employeeId": null, "mustChangePassword": false, "isOwner": true, "employmentAccess": "active", "accessEndsAt": null }
 }
 ```
-Errors: 400 missing fields; 401 wrong email/password; 403 deactivated account; 429 rate limited.
+Errors: 400 missing fields; 401 wrong email/password; 403 deactivated account or ended employment access; 429 rate limited.
 
 ### `GET /auth/me`
 
 Response:
 ```json
 {
-  "user": { "id": 3, "name": "Priya Sen", "email": "priya.sen@chakraborty.in", "role": "employee", "employeeId": 1, "mustChangePassword": false },
+  "user": { "id": 3, "name": "Priya Sen", "email": "priya.sen@chakraborty.in", "role": "employee", "employeeId": 1, "mustChangePassword": false, "isOwner": false, "employmentAccess": "active", "accessEndsAt": null },
   "employee": { "id": 1, "employee_code": "EMP-0001", "first_name": "Priya", "last_name": "Sen", "designation": "Senior Software Engineer", "status": "Active", "employee_email": "priya.sen@chakraborty.in", "phone": "+91 98301 24517", "photo": null, "department_name": "Engineering", "department_code": "ENG" }
 }
 ```
-`employee` is `null` for accounts not linked to an employee.
+`employee` is `null` for accounts not linked to an employee. `employmentAccess` is `active`, `alumni` (resigned; one-month read-only window until `accessEndsAt`), or blocked (`ended` should not be reachable — old sessions get 401). `isOwner` marks a company owner (admin). Allowed by `authRequired` while `employmentAccess` is `alumni` (see 2.3 rules): `GET /auth/me`, `POST /auth/change-password`, `GET /payroll/mine`, own `GET /employees/:id`, own `GET /employees/:id/documents`, own `GET /documents/:id/download`; everything else returns 403.
 
 ### `POST /auth/change-password`
 
-Body: `{ "current_password": "...", "new_password": "..." }` (≥ 6 chars).
-Response: `{ "message": "Password updated." }`. Sets `must_change_password = 0`. Errors: 400 wrong current/missing/too short.
+Body: `{ "current_password": "...", "new_password": "..." }` (≥ 10 chars).
+Response: `{ "message": "Password updated.", "token": "<fresh JWT>" }`. Sets `must_change_password = 0` and increments `token_version` (all older tokens return 401; store the returned token to stay signed in). Errors: 400 wrong current/missing/too short/current incorrect; 403 if the temporary password gate blocks a different endpoint. Audited.
 
 ---
 
@@ -192,7 +194,7 @@ Validation rules:
 - Optional dates must be valid `YYYY-MM-DD`. `reporting_manager_id` must exist and not equal the employee's own id (on update).
 - `pf_enabled` defaults on (1); `esi_enabled` defaults off (0); `pt_enabled` defaults on (1).
 - `email` unique across employees (case-insensitive) → 409.
-- When `create_login`: `login_password` ≥ 6 chars; `login_role` ∈ employee/hr/admin (`admin` only when the caller is admin); the email must not already exist on a portal user. The created account gets `must_change_password = 1`.
+- When `create_login`: `login_password` ≥ 10 chars; `login_role` ∈ employee/hr/admin (`admin` only when the caller is admin); the email must not already exist on a portal user. The created account gets `must_change_password = 1`.
 - Employee code is generated as `EMP-####` (next number after the current max).
 - Side effects: creates onboarding checklist (10 tasks), audit "created employee", notifies managers.
 
@@ -200,7 +202,7 @@ Response 201: `{ employee, login, onboarding }`.
 
 ### `PUT /employees/:id`
 
-Access: Manager. Same body fields as create (except `create_login`, `login_role`, `login_password`). All fields are replaced from the payload (the client sends the full record). If the email changes and a linked login exists, the login's email is updated (conflict-checked). Self-manager id rejected. Audit "updated employee" (with status/salary/department changes if any). Response `{ employee, login, onboarding }`.
+Access: Manager. Same body fields as create (except `create_login`, `login_role`, `login_password`). All fields are replaced from the payload (the client sends the full record). If the **employee's own email changes** and a linked login exists, the login's email is updated (conflict-checked); an unrelated edit never rewrites the login email. Changing an administrator's login email this way is admin-only (403 for HR). Salary (`monthly_salary`) and statutory flags (`pf_enabled`, `esi_enabled`, `pt_enabled`) cannot be changed by the linked employee themselves (403); for HR/administrator-linked employees they require a company owner (403). Self-manager id rejected. Audit "updated employee" (with status/salary/department changes if any). Response `{ employee, login, onboarding }`.
 
 ### `PATCH /employees/:id/photo`
 
@@ -386,8 +388,10 @@ Body `{ "month": "YYYY-MM" }`. Upserts `payroll_locks` (`locked` 1/0, `locked_at
 
 ### `POST /payroll/mark-paid` — Manager
 
-Body `{ "month": "YYYY-MM" }`. 409 if locked. Promotes all rows with status `Processed` to `Paid`, sets `payment_date = today` (and `processed_at` if missing), notifies each affected employee, audits.
+Body `{ "month": "YYYY-MM" }`. 409 if locked. Promotes all rows with status `Processed` to `Paid`, sets `payment_date = today` (and `processed_at` if missing), notifies each affected employee, audits. Owner decision Q1 guards: 403 if any Processed row belongs to the caller's own employee, or (unless the caller is a company owner) any Processed row belongs to an HR/administrator employee; nothing is updated on refusal.
 Response: `{ month, updated, drafts, message }` — `updated` = rows promoted; `drafts` = remaining Draft count; when nothing was processed the message explains why (drafts pending or no payslips).
+
+`PATCH /payroll/:id` and `DELETE /payroll/:id` apply the same rule: 403 for your own payslip, and 403 for HR/administrator payslips unless the caller is a company owner. `GET /payroll` rows include `portal_role` (`admin`/`hr`/`employee`/null) so the UI can disable blocked actions.
 
 ---
 
@@ -485,9 +489,9 @@ Returns one of two payloads depending on the caller's role.
 
 | Method | Path | Body | Response / guards |
 |---|---|---|---|
-| GET | `/users` | — | `{ users: [{ id, name, email, role, employee_id, active, must_change_password, created_at, first_name, last_name, employee_code }] }` |
-| POST | `/users` | `{ name, email, password, role, employee_id? }` | 201 `{ user }`; password ≥ 6; unique email; employee must exist and not already be linked; sets `must_change_password = 1` |
-| PATCH | `/users/:id` | any of `{ name, email, role, active, employee_id, password }` | `{ user }`; password (if non-empty) ≥ 6 resets hash and sets `must_change_password = 1`; self-guards: cannot set own `active = 0` or own non-admin role; unique email & employee link; audit |
+| GET | `/users` | — | `{ users: [{ id, name, email, role, employee_id, active, must_change_password, is_owner, created_at, first_name, last_name, employee_code }] }` |
+| POST | `/users` | `{ name, email, password, role, employee_id?, is_owner? }` | 201 `{ user }`; password ≥ 10; unique email; employee must exist and not already be linked; sets `must_change_password = 1`; `is_owner: true` allowed only for admin role and only when the caller is a company owner (403 otherwise, 400 non-admin role) |
+| PATCH | `/users/:id` | any of `{ name, email, role, active, employee_id, password, is_owner }` | `{ user }`; password (if non-empty) ≥ 10 resets hash, sets `must_change_password = 1`, and increments `token_version` (older sessions 401); `is_owner` changes are owner-only (403); only admins can be owners (400); self-guards: cannot set own `active = 0`, own non-admin role, or remove own owner status; unique email & employee link; audit |
 | DELETE | `/users/:id` | — | `{ message }`; not self; 404 if missing; audit |
 
 ---

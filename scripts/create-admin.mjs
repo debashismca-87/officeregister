@@ -110,7 +110,7 @@ try {
           } else {
             const result = db
               .prepare(
-                'INSERT INTO users (name, email, password_hash, role, employee_id, active, must_change_password) VALUES (?, ?, ?, ?, NULL, 1, ?)'
+                'INSERT INTO users (name, email, password_hash, role, employee_id, active, must_change_password, is_owner) VALUES (?, ?, ?, ?, NULL, 1, ?, 1)'
               )
               .run(name, email, hashPassword(password), 'admin', generated ? 1 : 0);
             const userId = Number(result.lastInsertRowid);

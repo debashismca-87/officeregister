@@ -42,14 +42,47 @@ if (!hasData()) {
 
 const app = express();
 app.disable('x-powered-by');
+
+// Reverse proxy configuration: trust forwarded client addresses only for an explicitly
+// configured proxy hop count (TRUST_PROXY=1) or proxy address/CIDR list (TRUST_PROXY=10.0.0.0/8).
+// Leaving it unset keeps req.ip as the direct socket address (spoofed X-Forwarded-For is ignored).
+const trustProxySetting = String(process.env.TRUST_PROXY || '').trim();
+if (trustProxySetting) {
+  let value = trustProxySetting;
+  if (/^\d+$/.test(trustProxySetting)) value = Number(trustProxySetting);
+  else if (trustProxySetting.toLowerCase() === 'true') value = true;
+  app.set('trust proxy', value);
+}
+
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+  );
   next();
 });
-app.use(express.json({ limit: '10mb' }));
+
+// General API bodies are capped at 100 KB. Upload/import routes that legitimately carry
+// larger payloads skip this parser and use their own 10 MB parser after authRequired / requireRole.
+const smallJson = express.json({ limit: '100kb' });
+const LARGE_BODY_ROUTES = [
+  { method: 'POST', pattern: /^\/api\/employees\/import\/?$/ },
+  { method: 'POST', pattern: /^\/api\/holidays\/import\/?$/ },
+  { method: 'POST', pattern: /^\/api\/employees\/\d+\/documents\/?$/ },
+  { method: 'PATCH', pattern: /^\/api\/employees\/\d+\/photo\/?$/ }
+];
+app.use((req, res, next) => {
+  const pathName = String(req.path || '');
+  const isLargeRoute = LARGE_BODY_ROUTES.some(
+    (route) => route.method === req.method && route.pattern.test(pathName)
+  );
+  if (isLargeRoute) return next();
+  return smallJson(req, res, next);
+});
 
 app.get('/api/health', (req, res) => {
   let dbOk = true;

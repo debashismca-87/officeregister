@@ -8,7 +8,7 @@ const router = Router();
 router.use(authRequired, requireRole('admin'));
 
 const USER_SELECT = `
-  SELECT u.id, u.name, u.email, u.role, u.employee_id, u.active, u.must_change_password, u.created_at,
+  SELECT u.id, u.name, u.email, u.role, u.employee_id, u.active, u.must_change_password, u.is_owner, u.created_at,
          e.first_name, e.last_name, e.employee_code
   FROM users u LEFT JOIN employees e ON e.id = u.employee_id
 `;
@@ -36,11 +36,18 @@ router.post('/', (req, res) => {
   const password = typeof body.password === 'string' ? body.password : '';
   const role = str(body.role) || 'employee';
   const employeeId = body.employee_id ? Number(body.employee_id) : null;
+  const requestedOwner = body.is_owner === true || body.is_owner === 1 || body.is_owner === '1';
 
   if (!name) return res.status(400).json({ error: 'Name is required.' });
   if (!email || !isValidEmail(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
-  if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  if (password.length < 10) return res.status(400).json({ error: 'Password must be at least 10 characters.' });
   if (!ROLES.includes(role)) return res.status(400).json({ error: 'Choose a valid role.' });
+  if (requestedOwner && !req.user.isOwner) {
+    return res.status(403).json({ error: 'Only a company owner can grant owner status.' });
+  }
+  if (requestedOwner && role !== 'admin') {
+    return res.status(400).json({ error: 'Only administrators can be company owners.' });
+  }
 
   const dup = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(email);
   if (dup) return res.status(409).json({ error: 'A portal account already uses this email address.' });
@@ -50,11 +57,17 @@ router.post('/', (req, res) => {
 
   const result = db
     .prepare(
-      'INSERT INTO users (name, email, password_hash, role, employee_id, active, must_change_password) VALUES (?, ?, ?, ?, ?, 1, 1)'
+      'INSERT INTO users (name, email, password_hash, role, employee_id, active, must_change_password, is_owner) VALUES (?, ?, ?, ?, ?, 1, 1, ?)'
     )
-    .run(name, email, hashPassword(password), role, employeeId);
+    .run(name, email, hashPassword(password), role, employeeId, requestedOwner ? 1 : 0);
   const user = db.prepare(`${USER_SELECT} WHERE u.id = ?`).get(Number(result.lastInsertRowid));
-  logAudit(req, 'created portal user', 'User', user.id, `${name} · ${role}${employeeId ? ` · employee #${employeeId}` : ''}`);
+  logAudit(
+    req,
+    'created portal user',
+    'User',
+    user.id,
+    `${name} · ${role}${requestedOwner ? ' · company owner' : ''}${employeeId ? ` · employee #${employeeId}` : ''}`
+  );
   res.status(201).json({ user });
 });
 
@@ -76,9 +89,24 @@ router.patch('/:id', (req, res) => {
   if (!next.email || !isValidEmail(next.email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (!ROLES.includes(next.role)) return res.status(400).json({ error: 'Choose a valid role.' });
 
+  let nextIsOwner = existing.is_owner;
+  if (body.is_owner !== undefined) {
+    if (!req.user.isOwner) {
+      return res.status(403).json({ error: 'Only a company owner can change owner status.' });
+    }
+    nextIsOwner = body.is_owner ? 1 : 0;
+    if (nextIsOwner && next.role !== 'admin') {
+      return res.status(400).json({ error: 'Only administrators can be company owners.' });
+    }
+  }
+  if (next.role !== 'admin') nextIsOwner = 0;
+
   if (id === req.user.id) {
     if (next.active === 0) return res.status(400).json({ error: 'You cannot deactivate your own account.' });
     if (next.role !== 'admin') return res.status(400).json({ error: 'You cannot remove your own admin role.' });
+    if (existing.is_owner && nextIsOwner === 0) {
+      return res.status(400).json({ error: 'You cannot remove your own owner status.' });
+    }
   }
 
   const dup = db
@@ -94,19 +122,33 @@ router.patch('/:id', (req, res) => {
   let passwordReset = false;
   if (body.password !== undefined && body.password !== '') {
     const password = String(body.password);
-    if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    if (password.length < 10) return res.status(400).json({ error: 'Password must be at least 10 characters.' });
     passwordHash = hashPassword(password);
     mustChange = 1;
     passwordReset = true;
   }
 
   db.prepare(
-    'UPDATE users SET name = ?, email = ?, role = ?, active = ?, employee_id = ?, password_hash = ?, must_change_password = ? WHERE id = ?'
-  ).run(next.name, next.email, next.role, next.active, next.employee_id, passwordHash, mustChange, id);
+    'UPDATE users SET name = ?, email = ?, role = ?, active = ?, employee_id = ?, password_hash = ?, must_change_password = ?, is_owner = ?, token_version = token_version + ? WHERE id = ?'
+  ).run(
+    next.name,
+    next.email,
+    next.role,
+    next.active,
+    next.employee_id,
+    passwordHash,
+    mustChange,
+    nextIsOwner,
+    passwordReset ? 1 : 0,
+    id
+  );
 
   const changes = [];
   if (existing.role !== next.role) changes.push(`role ${existing.role} → ${next.role}`);
   if (existing.active !== next.active) changes.push(next.active ? 'activated' : 'deactivated');
+  if (existing.is_owner !== nextIsOwner) {
+    changes.push(nextIsOwner ? 'granted company owner' : 'removed company owner status');
+  }
   if (passwordReset) changes.push('password reset (must change at next sign-in)');
   logAudit(req, 'updated portal user', 'User', id, `${next.name}${changes.length ? ` — ${changes.join(', ')}` : ''}`);
 

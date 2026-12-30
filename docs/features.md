@@ -7,7 +7,7 @@ This guide walks through every feature by role. For exact rules and formulas beh
 - Open the app (`http://localhost:5173` in dev, `http://localhost:4000` in production).
 - In development builds the login screen lists **demo accounts** with a **Use** button that fills the email and password for you (the panel and credentials are excluded from production bundles). Otherwise enter your work email and password. A production database starts with no accounts until an administrator is created with `npm run create-admin`.
 - After sign-in you land on **Dashboard**. If you came from a deep link, you are returned to that page (unless a password change is required).
-- **First sign-in with a temporary password:** accounts created by HR/Admin (or whose password an admin reset) have `must_change_password`. Those users are redirected to **Profile**, where a warning explains the situation. They must set a new password; until then every other route redirects back to Profile. After updating, all pages unlock.
+- **First sign-in with a temporary password:** accounts created by HR/Admin (or whose password an admin reset) have `must_change_password`. Those users are redirected to **Profile**, where a warning explains the situation. They must set a new password; until then every other route redirects back to Profile, **and the API returns 403 for everything except `/auth/me` and `/auth/change-password`** (the notification bell silently ignores that 403). After updating, all pages unlock; the new password must be at least 10 characters and the session receives a fresh token (older sessions are signed out).
 - **Sign out** is at the bottom of the sidebar.
 - **Sidebar navigation** depends on role:
   - Admin/HR: Dashboard, Employees, Onboarding, Departments, Attendance, Leave, Holidays, Payroll, Reports, (Portal users — admin only), Profile.
@@ -21,7 +21,10 @@ This guide walks through every feature by role. For exact rules and formulas beh
 
 - **Account** panel: avatar photo (or initials with department color), name, email, role badge, account status, linked employee code and department.
 - **Photo:** if your account is linked to an employee record, you can **Add photo / Change / Remove** (PNG, JPG or WebP up to 1 MB). HR/Admin can also change photos from the employee detail page.
-- **Change password:** current password, new password (min 6 characters), confirmation. On success the temporary-password flag is cleared and the sidebar updates.
+- **Change password:** current password, new password (min 10 characters), confirmation. On success the temporary-password flag is cleared, older sessions are invalidated, the current session stores the fresh token and the sidebar updates.
+- **My documents:** lists documents shared with your employee record (title, category, filename, upload date) with authenticated download buttons — available to every linked employee, and the other "formality" former staff can access in their post-exit window.
+- **Alumni (exited employee) view:** for a resigned employee after their exit date (or immediately when no exit date is set), the sidebar shrinks to **Payslips** and **Profile**, a banner states the access window end date, photo editing and the notification bell are hidden, and only payslips/documents/own profile are reachable until the one-month window ends. See README/business rules for the full access rule.
+- **Company owner badge:** a portal user flagged as company owner sees a **Company owner** badge next to their role.
 - **Employee record** panel shows your code, designation, department, employment status, work email and phone. Contact HR to correct employee details; only admins can change role/email.
 
 ## Admin / HR workspace
@@ -60,7 +63,7 @@ Company-wide overview for the current date:
 Sections:
 
 - **Personal details:** first name, last name, email, phone, date of birth, gender, address.
-- **Employment:** department, designation, joining date, employment type (Full-time / Part-time / Contract / Intern), status (Active / On Leave / Resigned), **reporting manager** (any non-resigned employee except themselves), probation end date, confirmation date.
+- **Employment:** department, designation, joining date, employment type (Full-time / Part-time / Contract / Intern), status (Active / On Leave / Resigned), **reporting manager** (any non-resigned employee except themselves), probation end date, confirmation date. On edit, the **Monthly salary** and PF/ESI/PT checkboxes are locked (disabled with an explanation) when you are editing your own record or when the record belongs to an HR/administrator login and you are not a company owner; the API enforces the same 403 rules. Changing an administrator login email from an admin-linked employee record is admin-only.
 - **Exit details** (appears when status = Resigned): exit date, exit reason. They are cleared automatically if status is changed back to non-resigned.
 - **Compensation & statutory:** monthly salary (basic, ₹) and three checkboxes — Provident Fund (12%, capped ₹1,800), ESI (0.75% when gross ≤ ₹21,000), Professional tax (₹200 when gross ≥ ₹15,000).
 - **Portal access:**
@@ -129,6 +132,7 @@ Sections:
 - **Requests view:** status tabs (All, Pending, Approved, Rejected, Cancelled) with counts; the tab is synced to `?status=` (Dashboard and notification links open Pending directly). Table: employee (avatar, code, department), type (with "Half day" note), dates, days, reason, status badge, reviewer + note/date, and **Review** for pending rows.
 - **Review modal:** employee summary, leave type (incl. half-day), dates, working days, requested date, reason; optional **Review note** (shared with the employee); **Reject** and **Approve** buttons. Approving marks each working day (weekends and holidays skipped) as `Leave` on attendance — or `Half Day` for a half-day request — and sends the employee a notification. Rejecting notifies the employee without touching attendance. Both clear the request from Pending and are audited.
 - **Apply for employee** opens the shared apply modal with an extra **Employee** selector (non-resigned employees). The request is created as Pending on their behalf; HR can then approve or reject it. Users may cancel a pending request via the API cancel endpoint; the UI cancel button appears on the employee's own Leave page.
+- **Company owner approvals:** nobody can review their own leave request; a pending request for an HR or administrator employee shows a "Company owner approval required" hint instead of the Review button unless the signed-in user is a company owner (`is_owner`). The API rejects those reviews with 403. The approval list rows include `employee_portal_role` so the UI can decide.
 - **Team calendar view:** month picker + Mon–Sun grid. Each day shows up to four leave chips:
   - green = Approved, amber = Pending, with `½` on half-day chips; `+N more` when there are more than four;
   - holiday name + info-coloured top stripe for dates on the holiday calendar;
@@ -139,7 +143,7 @@ Sections:
 
 `/payroll` for admin/HR (employees see **My Payslips** instead).
 
-- **Header actions:** Month picker; **Export CSV**; **Lock payroll** (when the month has payslips and is unlocked) or **Unlock payroll** (admin only, when locked); **Mark paid (N)** (when processed payslips exist and month is unlocked); **Generate payroll** (disabled while locked).
+- **Header actions:** Month picker; **Export CSV**; **Lock payroll** (when the month has payslips and is unlocked) or **Unlock payroll** (admin only, when locked); **Mark paid (N)** (when processed payslips exist and month is unlocked; disabled with an explanation when a processed row belongs to you or to HR/administrators and you are not a company owner); **Generate payroll** (disabled while locked). Payslip edit/delete buttons are disabled with an explanatory tooltip for your own payslip and (unless you are a company owner) for HR/administrator payslips; the API enforces the same 403 rules.
 - **Totals strip:** Payslips · month (counts of draft/processed/paid + "locked" when locked, or "Not generated"); Gross earnings (Basic + allowances + bonus + arrears) with breakdown; Deductions (PF / PT / TDS visible in the sub-line); Net payable.
 - **Locked banner:** an info alert explains who locked the month and that edits/new payslips/deletions are blocked until an admin unlocks it.
 - **Empty state** (month not generated): explains defaults with a Generate button. **Generate payroll** opens a confirmation modal stating what will be created and the statutory defaults, and whether employees are missing payslips. Generation is idempotent and only fills missing active employees.
@@ -166,9 +170,10 @@ Sections:
 
 `/users`
 
-- Table: user name (with "you" tag for yourself) + email, role badge, linked employee (name + code or —), status badge (+ **Temp password** badge when active and `must_change_password`), edit action.
-- **Add user modal:** name, email, password (min 6; must be changed at first sign-in), role (Employee / HR / Admin), linked employee (optional — only employees without an existing portal account are offered). Guards: unique email, one account per employee.
-- **Edit user modal:** name, email, role, new password (optional — setting one requires the user to change it at next sign-in), linked employee, **Account active** checkbox. Editing yourself: role select and active checkbox are disabled (server enforces too).
+- Table: user name (with "you" tag for yourself) + email, role badge plus an amber **Owner** badge when `is_owner` is set, linked employee (name + code or —), status badge (+ **Temp password** badge when active and `must_change_password`), edit action.
+- **Company owner checkbox** (admin role only, visible to company owners): marks another admin as a company owner so they can approve HR/administrator leave and pay changes or manage other owners. Only an owner can grant/remove owner status; you cannot remove your own owner status (the checkbox is disabled on your own account). `create-admin` creates an owner and the seeded admin is an owner.
+- **Add user modal:** name, email, password (min 10; must be changed at first sign-in), role (Employee / HR / Admin), linked employee (optional — only employees without an existing portal account are offered), and a **Company owner** checkbox when role is Admin and the signed-in user is a company owner. Guards: unique email, one account per employee.
+- **Edit user modal:** name, email, role, new password (optional, min 10 — setting one requires the user to change it at next sign-in and signs out old sessions), linked employee, **Company owner** checkbox (owners only, disabled on yourself), **Account active** checkbox. Editing yourself: role select and active checkbox are disabled (server enforces too).
 - The API also supports `DELETE /api/users/:id` (not exposed in the UI; deactivation is the UI path). Deleting a user keeps the employee record; its `employee_id` reference becomes NULL on other tables as defined.
 
 ## Employee self-service
@@ -238,17 +243,18 @@ Key actions are recorded with actor, action, entity type/id and a human-readable
   - `department` matches a department name or code (case-insensitive). `joining_date`/`dob` must be `YYYY-MM-DD`. `employment_type` defaults to Full-time; `status` defaults to Active. `department` is required. `monthly_salary` must be ≥ 0.
 - **Holidays import** header row: `date, name, type` — `date` `YYYY-MM-DD`; `type` one of Public Holiday / Company Holiday / Optional Holiday (defaults to Public Holiday).
 - Both templates can be downloaded from their import modals.
-- CSV parsing on the client handles quoted fields, escaped quotes (`""`), CRLF/LF and a UTF-8 BOM; exports are written with a BOM for Excel compatibility.
+- CSV parsing on the client handles quoted fields, escaped quotes (`""`), CRLF/LF and a UTF-8 BOM; exports are written with a BOM for Excel compatibility. Exported text cells starting with `=`, `+`, `-` or `@` (and tab/CR) are prefixed with `'` to block spreadsheet formula injection, while numeric values (including negative amounts) stay numeric.
 
 ### Limits and constants
 
 | Limit / constant | Value |
 |---|---|
-| Request JSON body limit | 10 MB |
+| Request JSON body limit | 100 KB default; 10 MB on authenticated import/document-upload/photo routes |
 | Document upload | 5 MB; PDF, PNG, JPG/JPEG, WebP, DOC, DOCX, TXT, CSV |
 | Profile photo | 1 MB; PNG, JPG/JPEG, WebP (data URL) |
-| Password minimum | 6 characters |
-| Login rate limit | 10 failed attempts per email + IP per 15 minutes |
+| Password minimum | 10 characters (new passwords) |
+| Login rate limit | 10 failed attempts per email + IP per 15 minutes; 30 failures per IP across accounts per 15 minutes |
+| Content-Security-Policy | `default-src 'self'`, `img-src 'self' data: blob:`, `frame-ancestors 'none'`, `object-src 'none'` |
 | Leave entitlement / year | Casual 12, Sick 10, Earned 15; Comp Off & Unpaid uncapped |
 | Leave request dates | within 2 years of the current year; span ≤ 366 calendar days |
 | Late arrival threshold | check-in after **09:45** |

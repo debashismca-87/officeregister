@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { db } from './db.mjs';
+import { alumniRequestAllowed, getEmploymentAccess } from './access.mjs';
 
 // JWT_SECRET is required at runtime and validated when the API starts (see
 // server/require-env.mjs). It is read lazily here so that scripts which only import
@@ -29,7 +30,7 @@ export function verifyPassword(password, stored) {
 
 export function signToken(user) {
   return jwt.sign(
-    { sub: user.id, role: user.role, employeeId: user.employee_id ?? null },
+    { sub: user.id, role: user.role, employeeId: user.employee_id ?? null, tv: user.token_version ?? 0 },
     getJwtSecret(),
     { expiresIn: '12h' }
   );
@@ -42,7 +43,8 @@ export function publicUser(user) {
     email: user.email,
     role: user.role,
     employeeId: user.employee_id ?? null,
-    mustChangePassword: Boolean(user.must_change_password)
+    mustChangePassword: Boolean(user.must_change_password),
+    isOwner: Boolean(user.is_owner)
   };
 }
 
@@ -59,9 +61,14 @@ export function authRequired(req, res, next) {
   }
 
   const row = db
-    .prepare('SELECT id, name, email, role, employee_id, active, must_change_password FROM users WHERE id = ?')
+    .prepare(
+      'SELECT id, name, email, role, employee_id, active, must_change_password, is_owner, token_version FROM users WHERE id = ?'
+    )
     .get(payload.sub);
   if (!row || !row.active) {
+    return res.status(401).json({ error: 'Your session is no longer valid. Please sign in again.' });
+  }
+  if ((payload.tv ?? 0) !== (row.token_version ?? 0)) {
     return res.status(401).json({ error: 'Your session is no longer valid. Please sign in again.' });
   }
 
@@ -71,8 +78,36 @@ export function authRequired(req, res, next) {
     email: row.email,
     role: row.role,
     employeeId: row.employee_id ?? null,
-    mustChangePassword: Boolean(row.must_change_password)
+    mustChangePassword: Boolean(row.must_change_password),
+    isOwner: Boolean(row.is_owner)
   };
+
+  // Employment access policy (owner decision Q2): resigned employees keep full access through
+  // their exit date, then get a one-month read-only window for payslips/documents, then none.
+  const access = getEmploymentAccess(req.user.employeeId);
+  if (access.state === 'ended') {
+    return res.status(401).json({ error: 'Your access to the portal has ended.' });
+  }
+  req.user.employmentAccess = access.state;
+  req.user.accessEndsAt = access.accessEndsAt;
+
+  // Forced password change is enforced by the API, not just the client: a temporary-password
+  // session may only read its profile and change the password.
+  if (req.user.mustChangePassword) {
+    const pathOnly = String(req.originalUrl || '').split('?')[0];
+    const allowed =
+      (req.method === 'GET' && pathOnly === '/api/auth/me') ||
+      (req.method === 'POST' && pathOnly === '/api/auth/change-password');
+    if (!allowed) {
+      return res.status(403).json({ error: 'You must change your temporary password before using the portal.' });
+    }
+  }
+
+  if (access.state === 'alumni' && !alumniRequestAllowed(req, req.user.employeeId)) {
+    return res.status(403).json({
+      error: `Your employment has ended. Portal access is limited to payslips and documents until ${access.accessEndsAt}.`
+    });
+  }
   next();
 }
 

@@ -452,7 +452,7 @@ try {
       pt_enabled: true,
       create_login: true,
       login_role: 'employee',
-      login_password: 'Test@1234'
+      login_password: 'Test@12345'
     }
   });
   check(
@@ -467,9 +467,26 @@ try {
   );
   const newId = newEmp.data.employee.id;
 
-  const newLogin = await call('POST', '/auth/login', { body: { email: 'test.employee@chakraborty.in', password: 'Test@1234' } });
+  const newLogin = await call('POST', '/auth/login', { body: { email: 'test.employee@chakraborty.in', password: 'Test@12345' } });
   check('new employee login requires password change', newLogin.status === 200 && newLogin.data.user.mustChangePassword === true);
-  const newEmpToken = newLogin.data.token;
+  let newEmpToken = newLogin.data.token;
+  const gateBlocked = await call('GET', '/dashboard', { token: newEmpToken });
+  const gateAllowed = await call('GET', '/auth/me', { token: newEmpToken });
+  check(
+    'temporary-password session is blocked from normal APIs (403) but can read /auth/me',
+    gateBlocked.status === 403 && gateAllowed.status === 200 && gateAllowed.data.user.mustChangePassword === true,
+    JSON.stringify(gateBlocked.data)
+  );
+  const initialPwChange = await call('POST', '/auth/change-password', {
+    token: newEmpToken,
+    body: { current_password: 'Test@12345', new_password: 'Test@56789' }
+  });
+  newEmpToken = initialPwChange.data?.token;
+  check(
+    'changing the temporary password unlocks the session',
+    initialPwChange.status === 200 && typeof newEmpToken === 'string',
+    JSON.stringify(initialPwChange.data)
+  );
 
   const updEmp = await call('PUT', `/employees/${newId}`, {
     token: admin,
@@ -788,7 +805,7 @@ try {
   check('hr cannot list users', usersHr.status === 403);
   const newUser = await call('POST', '/users', {
     token: admin,
-    body: { name: 'Test User', email: 'test.user@chakraborty.in', password: 'Test@1234', role: 'hr', employee_id: 6 }
+    body: { name: 'Test User', email: 'test.user@chakraborty.in', password: 'TestUser@123', role: 'hr', employee_id: 6 }
   });
   check('create user starts with must_change_password', newUser.status === 201 && newUser.data.user.must_change_password === 1);
   const uid = newUser.data.user.id;
@@ -799,10 +816,14 @@ try {
   const delUser = await call('DELETE', `/users/${uid}`, { token: admin });
   check('delete user', delUser.status === 200);
 
-  const changePw = await call('POST', '/auth/change-password', { token: newEmpToken, body: { current_password: 'Test@1234', new_password: 'Test@5678' } });
-  check('change password', changePw.status === 200);
-  const afterPw = await call('GET', '/auth/me', { token: newEmpToken });
-  check('password change clears must-change flag', afterPw.data.user.mustChangePassword === false);
+  const oldEmpTokenAfterPw = newEmpToken;
+  const changePw = await call('POST', '/auth/change-password', { token: newEmpToken, body: { current_password: 'Test@56789', new_password: 'Test@67890' } });
+  check('change password returns a fresh session token', changePw.status === 200 && typeof changePw.data.token === 'string', JSON.stringify(changePw.data));
+  const rotatedEmpToken = changePw.data?.token;
+  const oldTokenAfterPw = await call('GET', '/auth/me', { token: oldEmpTokenAfterPw });
+  check('old session is rejected after a password change (401)', oldTokenAfterPw.status === 401);
+  const afterPw = await call('GET', '/auth/me', { token: rotatedEmpToken });
+  check('password change clears must-change flag', afterPw.data?.user?.mustChangePassword === false);
 
   // ---------- Audit log ----------
   const audit = await call('GET', '/audit?limit=50', { token: hr });
@@ -954,6 +975,566 @@ try {
     huge.status === 400 && Date.now() - hugeStarted < 4000,
     JSON.stringify(huge.data)
   );
+
+  // ---------- 2.1: company-owner approval for HR/admin leave & pay; no self-approval/self-pay ----------
+  const fullEmployeePayload = (emp, overrides = {}) => ({
+    first_name: emp.first_name,
+    last_name: emp.last_name,
+    email: emp.email,
+    phone: emp.phone || '',
+    dob: emp.dob || '',
+    gender: emp.gender || '',
+    address: emp.address || '',
+    department_id: emp.department_id,
+    designation: emp.designation,
+    joining_date: emp.joining_date,
+    employment_type: emp.employment_type,
+    status: emp.status,
+    monthly_salary: emp.monthly_salary,
+    reporting_manager_id: emp.reporting_manager_id ?? '',
+    probation_end_date: emp.probation_end_date || '',
+    confirmation_date: emp.confirmation_date || '',
+    exit_date: emp.exit_date || '',
+    exit_reason: emp.exit_reason || '',
+    pf_enabled: Boolean(emp.pf_enabled),
+    esi_enabled: Boolean(emp.esi_enabled),
+    pt_enabled: Boolean(emp.pt_enabled),
+    ...overrides
+  });
+
+  const ownerSelfCheck = await call('GET', '/auth/me', { token: admin });
+  check('seeded admin is a company owner', ownerSelfCheck.status === 200 && ownerSelfCheck.data.user.isOwner === true, JSON.stringify(ownerSelfCheck.data?.user));
+  const ownerLoginAgain = await call('POST', '/auth/login', { body: { email: 'admin@chakraborty.in', password: 'Admin@123' } });
+  check('login response exposes isOwner', ownerLoginAgain.status === 200 && ownerLoginAgain.data.user.isOwner === true);
+
+  // Non-owner admin linked to a fresh employee (no payroll history yet).
+  const admin2Emp = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'Second',
+      last_name: 'Admin',
+      email: 'second.admin.employee@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Administrator',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 50000
+    }
+  });
+  const admin2EmpId = admin2Emp.data?.employee?.id;
+  const admin2User = await call('POST', '/users', {
+    token: admin,
+    body: {
+      name: 'Second Admin',
+      email: 'second.admin@chakraborty.in',
+      password: 'SecondAdmin123!',
+      role: 'admin',
+      employee_id: admin2EmpId,
+      is_owner: false
+    }
+  });
+  const admin2Login = await call('POST', '/auth/login', { body: { email: 'second.admin@chakraborty.in', password: 'SecondAdmin123!' } });
+  const admin2Pw = await call('POST', '/auth/change-password', {
+    token: admin2Login.data?.token,
+    body: { current_password: 'SecondAdmin123!', new_password: 'SecondAdmin456!' }
+  });
+  const admin2 = admin2Pw.data?.token || admin2Login.data?.token;
+  check('non-owner admin account created and signed in', admin2User.status === 201 && admin2Login.status === 200, JSON.stringify(admin2User.data));
+
+  // Owner flag governance
+  const rogueOwner = await call('POST', '/users', {
+    token: admin2,
+    body: { name: 'Rogue Owner', email: 'rogue.owner@chakraborty.in', password: 'RogueOwner123!', role: 'admin', is_owner: true }
+  });
+  check('non-owner admin cannot create an owner account', rogueOwner.status === 403, JSON.stringify(rogueOwner.data));
+  const allUsersNow = (await call('GET', '/users', { token: admin })).data.users;
+  const hrUserId = allUsersNow.find((u) => u.email === 'hr@chakraborty.in').id;
+  const escalateOwner = await call('PATCH', `/users/${hrUserId}`, { token: admin2, body: { role: 'admin', is_owner: true } });
+  check('non-owner admin cannot grant owner status', escalateOwner.status === 403, JSON.stringify(escalateOwner.data));
+  const secondOwner = await call('POST', '/users', {
+    token: admin,
+    body: { name: 'Second Owner', email: 'second.owner@chakraborty.in', password: 'SecondOwner123!', role: 'admin', is_owner: true }
+  });
+  check('owner can create another owner', secondOwner.status === 201 && secondOwner.data.user.is_owner === 1, JSON.stringify(secondOwner.data));
+  await call('DELETE', `/users/${secondOwner.data.user.id}`, { token: admin });
+  const adminUserId = allUsersNow.find((u) => u.email === 'admin@chakraborty.in').id;
+  const selfDemoteOwner = await call('PATCH', `/users/${adminUserId}`, { token: admin, body: { is_owner: false } });
+  check('owner cannot remove their own owner status', selfDemoteOwner.status === 400, JSON.stringify(selfDemoteOwner.data));
+
+  // Leave: no self-review; HR/admin leave needs owner approval
+  const hrEmployee = (await call('GET', '/employees?q=Moumita', { token: hr })).data.items[0];
+  const hrOwnLeave = await call('POST', '/leaves', {
+    token: hr,
+    body: { leave_type: 'Casual', start_date: '2027-02-15', end_date: '2027-02-15', reason: 'HR own leave owner approval test' }
+  });
+  check('HR can apply for their own leave', hrOwnLeave.status === 201, JSON.stringify(hrOwnLeave.data));
+  const hrSelfReview = await call('PATCH', `/leaves/${hrOwnLeave.data?.item?.id}/review`, { token: hr, body: { status: 'Approved' } });
+  check('HR cannot review their own leave (403)', hrSelfReview.status === 403, JSON.stringify(hrSelfReview.data));
+  const ownerReviewHr = await call('PATCH', `/leaves/${hrOwnLeave.data?.item?.id}/review`, {
+    token: admin,
+    body: { status: 'Approved', review_note: 'Owner approved HR leave' }
+  });
+  check('company owner can approve HR leave', ownerReviewHr.status === 200 && ownerReviewHr.data.item.status === 'Approved', JSON.stringify(ownerReviewHr.data));
+
+  const admin2Leave = await call('POST', '/leaves', {
+    token: admin2,
+    body: { leave_type: 'Casual', start_date: '2027-02-16', end_date: '2027-02-16', reason: 'Admin own leave owner approval test' }
+  });
+  check('admin can apply for their own leave', admin2Leave.status === 201, JSON.stringify(admin2Leave.data));
+  const hrReviewAdmin = await call('PATCH', `/leaves/${admin2Leave.data?.item?.id}/review`, { token: hr, body: { status: 'Approved' } });
+  check('HR cannot approve an administrator leave (403)', hrReviewAdmin.status === 403, JSON.stringify(hrReviewAdmin.data));
+  const ownerReviewAdmin = await call('PATCH', `/leaves/${admin2Leave.data?.item?.id}/review`, { token: admin, body: { status: 'Approved' } });
+  check('company owner can approve an administrator leave', ownerReviewAdmin.status === 200 && ownerReviewAdmin.data.item.status === 'Approved');
+
+  // Payroll: own payslip and HR/admin payslips need owner approval
+  const payrollFor231 = await call('GET', `/payroll?month=${currentMonth}`, { token: hr });
+  const hrSlip = payrollFor231.data.rows.find((row) => row.employee_id === hrEmployee.id);
+  check('HR payslip row exists for current month', Boolean(hrSlip), JSON.stringify(payrollFor231.data.rows?.map((r) => [r.employee_code, r.status])));
+
+  const hrEditOwn = await call('PATCH', `/payroll/${hrSlip.id}`, { token: hr, body: { bonus: 1 } });
+  check('HR cannot edit their own payslip (403)', hrEditOwn.status === 403, JSON.stringify(hrEditOwn.data));
+  const admin2EditHr = await call('PATCH', `/payroll/${hrSlip.id}`, { token: admin2, body: { bonus: 1 } });
+  check('non-owner admin cannot edit an HR payslip (403)', admin2EditHr.status === 403, JSON.stringify(admin2EditHr.data));
+  const ownerEditHr = await call('PATCH', `/payroll/${hrSlip.id}`, { token: admin, body: { bonus: 100, notes: 'Owner approved adjustment' } });
+  check('company owner can edit an HR payslip', ownerEditHr.status === 200 && ownerEditHr.data.item.bonus === 100, JSON.stringify(ownerEditHr.data));
+
+  await call('POST', '/payroll/generate', { token: admin, body: { month: currentMonth } });
+  const payrollNow = await call('GET', `/payroll?month=${currentMonth}`, { token: hr });
+  const admin2Slip = payrollNow.data.rows.find((row) => row.employee_id === admin2EmpId);
+  check('payslip generated for linked admin employee', Boolean(admin2Slip), JSON.stringify(payrollNow.data.rows?.map((r) => [r.employee_id, r.status])));
+
+  const admin2EditOwn = await call('PATCH', `/payroll/${admin2Slip.id}`, { token: admin2, body: { bonus: 1 } });
+  check('admin cannot edit their own payslip (403)', admin2EditOwn.status === 403, JSON.stringify(admin2EditOwn.data));
+  const hrEditAdmin2 = await call('PATCH', `/payroll/${admin2Slip.id}`, { token: hr, body: { bonus: 1 } });
+  check('HR cannot edit an administrator payslip (403)', hrEditAdmin2.status === 403, JSON.stringify(hrEditAdmin2.data));
+  const ownerEditAdmin2 = await call('PATCH', `/payroll/${admin2Slip.id}`, { token: admin, body: { status: 'Processed', notes: 'Owner processed' } });
+  check('company owner can edit an administrator payslip', ownerEditAdmin2.status === 200 && ownerEditAdmin2.data.item.status === 'Processed');
+  const ownerProcessHr = await call('PATCH', `/payroll/${hrSlip.id}`, { token: admin, body: { status: 'Processed' } });
+  check('company owner can process an HR payslip', ownerProcessHr.status === 200 && ownerProcessHr.data.item.status === 'Processed');
+
+  const hrBulkPaid = await call('POST', '/payroll/mark-paid', { token: hr, body: { month: currentMonth } });
+  check('HR cannot bulk mark HR/admin processed payslips paid (403)', hrBulkPaid.status === 403, JSON.stringify(hrBulkPaid.data));
+  const admin2BulkPaid = await call('POST', '/payroll/mark-paid', { token: admin2, body: { month: currentMonth } });
+  check('non-owner admin cannot bulk mark HR/admin processed payslips paid (403)', admin2BulkPaid.status === 403, JSON.stringify(admin2BulkPaid.data));
+  const ownerBulkPaid = await call('POST', '/payroll/mark-paid', { token: admin, body: { month: currentMonth } });
+  check('company owner can bulk mark HR/admin processed payslips paid', ownerBulkPaid.status === 200 && ownerBulkPaid.data.updated >= 2, JSON.stringify(ownerBulkPaid.data));
+
+  // Salary / statutory flag edits through the employee record
+  const hrEmployeeDetail = (await call('GET', `/employees/${hrEmployee.id}`, { token: hr })).data.employee;
+  const hrPhoneEdit = await call('PUT', `/employees/${hrEmployee.id}`, {
+    token: hr,
+    body: fullEmployeePayload(hrEmployeeDetail, { phone: '+91 98303 61073' })
+  });
+  check('HR can still edit non-pay fields on their own record', hrPhoneEdit.status === 200, JSON.stringify(hrPhoneEdit.data));
+  const hrSelfRaise = await call('PUT', `/employees/${hrEmployee.id}`, {
+    token: hr,
+    body: fullEmployeePayload(hrEmployeeDetail, { monthly_salary: 66000 })
+  });
+  check('HR cannot change their own salary (403)', hrSelfRaise.status === 403, JSON.stringify(hrSelfRaise.data));
+  const hrSelfFlag = await call('PUT', `/employees/${hrEmployee.id}`, {
+    token: hr,
+    body: fullEmployeePayload(hrEmployeeDetail, { pf_enabled: false })
+  });
+  check('HR cannot change their own statutory flags (403)', hrSelfFlag.status === 403, JSON.stringify(hrSelfFlag.data));
+  const admin2RaiseHr = await call('PUT', `/employees/${hrEmployee.id}`, {
+    token: admin2,
+    body: fullEmployeePayload(hrEmployeeDetail, { monthly_salary: 67000 })
+  });
+  check('non-owner admin cannot change an HR salary (403)', admin2RaiseHr.status === 403, JSON.stringify(admin2RaiseHr.data));
+  const ownerRaiseHr = await call('PUT', `/employees/${hrEmployee.id}`, {
+    token: admin,
+    body: fullEmployeePayload(hrEmployeeDetail, { monthly_salary: 68000 })
+  });
+  check('company owner can change an HR salary', ownerRaiseHr.status === 200 && ownerRaiseHr.data.employee.monthly_salary === 68000, JSON.stringify(ownerRaiseHr.data));
+
+  const admin2EmpDetail = (await call('GET', `/employees/${admin2EmpId}`, { token: hr })).data.employee;
+  const admin2SelfFlag = await call('PUT', `/employees/${admin2EmpId}`, {
+    token: admin2,
+    body: fullEmployeePayload(admin2EmpDetail, { pt_enabled: false })
+  });
+  check('admin cannot change their own statutory flags (403)', admin2SelfFlag.status === 403, JSON.stringify(admin2SelfFlag.data));
+  const hrFlagAdmin2 = await call('PUT', `/employees/${admin2EmpId}`, {
+    token: hr,
+    body: fullEmployeePayload(admin2EmpDetail, { pt_enabled: false })
+  });
+  check('HR cannot change an administrator statutory flags (403)', hrFlagAdmin2.status === 403, JSON.stringify(hrFlagAdmin2.data));
+
+  // ---------- 2.2: only an admin may change an admin's login email ----------
+  const admin2EmpLatest = (await call('GET', `/employees/${admin2EmpId}`, { token: hr })).data.employee;
+  const hrEditAdminPhone = await call('PUT', `/employees/${admin2EmpId}`, {
+    token: hr,
+    body: fullEmployeePayload(admin2EmpLatest, { phone: '+91 90000 11111' })
+  });
+  check('HR can still edit non-email fields on an admin employee record', hrEditAdminPhone.status === 200, JSON.stringify(hrEditAdminPhone.data));
+  const hrEditAdminEmail = await call('PUT', `/employees/${admin2EmpId}`, {
+    token: hr,
+    body: fullEmployeePayload(admin2EmpLatest, { email: 'second.admin.hijacked@chakraborty.in', phone: '+91 90000 11111' })
+  });
+  check('HR cannot change an administrator login email via the employee record (403)', hrEditAdminEmail.status === 403, JSON.stringify(hrEditAdminEmail.data));
+  const admin2StillOriginalEmail = await call('GET', `/employees/${admin2EmpId}`, { token: hr });
+  check(
+    'admin login email is unchanged after the refused HR edit',
+    admin2StillOriginalEmail.data.employee.email === 'second.admin.employee@chakraborty.in' &&
+      admin2StillOriginalEmail.data.login.email === 'second.admin@chakraborty.in'
+  );
+  const admin2LoginOldEmail = await call('POST', '/auth/login', { body: { email: 'second.admin@chakraborty.in', password: 'SecondAdmin456!' } });
+  check('admin can still sign in with the unchanged email', admin2LoginOldEmail.status === 200);
+  const ownerEditAdminEmail = await call('PUT', `/employees/${admin2EmpId}`, {
+    token: admin,
+    body: fullEmployeePayload(admin2EmpLatest, { email: 'second.admin.new@chakraborty.in', phone: '+91 90000 11111' })
+  });
+  check('an administrator can change an administrator login email', ownerEditAdminEmail.status === 200, JSON.stringify(ownerEditAdminEmail.data));
+  const admin2LoginNewEmail = await call('POST', '/auth/login', { body: { email: 'second.admin.new@chakraborty.in', password: 'SecondAdmin456!' } });
+  check('admin login uses the updated email after an admin edit', admin2LoginNewEmail.status === 200);
+  const revertAdminEmail = await call('PUT', `/employees/${admin2EmpId}`, {
+    token: admin,
+    body: fullEmployeePayload(ownerEditAdminEmail.data.employee, { email: 'second.admin.employee@chakraborty.in' })
+  });
+  await call('PUT', `/employees/${admin2EmpId}`, {
+    token: admin,
+    body: fullEmployeePayload(revertAdminEmail.data.employee, { email: 'second.admin@chakraborty.in' })
+  });
+
+  // ---------- 2.3: resigned employee access (owner decision Q2) ----------
+  const isoOffset = (days) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+  const createLeaver = async (label) => {
+    const email = `${label.toLowerCase()}@chakraborty.in`;
+    const created = await call('POST', '/employees', {
+      token: hr,
+      body: {
+        first_name: label,
+        last_name: 'Leaver',
+        email,
+        department_id: engDept.id,
+        designation: 'Leaver',
+        joining_date: '2026-01-05',
+        employment_type: 'Full-time',
+        status: 'Active',
+        monthly_salary: 30000,
+        create_login: true,
+        login_role: 'employee',
+        login_password: 'Leaver@12345'
+      }
+    });
+    const login = await call('POST', '/auth/login', { body: { email, password: 'Leaver@12345' } });
+    const pw = await call('POST', '/auth/change-password', {
+      token: login.data?.token,
+      body: { current_password: 'Leaver@12345', new_password: 'Leaver@67890' }
+    });
+    return {
+      id: created.data?.employee?.id,
+      email,
+      token: pw.data?.token || login.data?.token
+    };
+  };
+  const setResigned = async (id, exitDate) => {
+    const current = (await call('GET', `/employees/${id}`, { token: hr })).data.employee;
+    return call('PUT', `/employees/${id}`, {
+      token: hr,
+      body: fullEmployeePayload(current, {
+        status: 'Resigned',
+        exit_date: exitDate || '',
+        exit_reason: 'Resignation'
+      })
+    });
+  };
+
+  // A: exit date today → access runs through the exit date, ending after it
+  const leaverA = await createLeaver('LeaverA');
+  const updA = await setResigned(leaverA.id, isoOffset(0));
+  const leaverAMe = await call('GET', '/auth/me', { token: leaverA.token });
+  check(
+    'resigned employee keeps full access through the exit date (today)',
+    updA.status === 200 && leaverAMe.status === 200 && leaverAMe.data.user.employmentAccess === 'active',
+    JSON.stringify(leaverAMe.data?.user)
+  );
+  const leaverADash = await call('GET', '/dashboard', { token: leaverA.token });
+  check('resigned employee with exit date today can still use the dashboard', leaverADash.status === 200);
+
+  // B: exit date yesterday → 1-month read-only window (payslips/documents)
+  const leaverB = await createLeaver('LeaverB');
+  const updB = await setResigned(leaverB.id, isoOffset(-1));
+  const loginB = await call('POST', '/auth/login', { body: { email: leaverB.email, password: 'Leaver@67890' } });
+  check(
+    'exited employee can sign in during the 1-month payslip window',
+    updB.status === 200 &&
+      loginB.status === 200 &&
+      loginB.data.user.employmentAccess === 'alumni' &&
+      Boolean(loginB.data.user.accessEndsAt),
+    JSON.stringify(loginB.data?.user)
+  );
+  const tokenB = loginB.data?.token;
+  const bMine = await call('GET', '/payroll/mine', { token: tokenB });
+  check('alumni can read own payslips', bMine.status === 200, JSON.stringify(bMine.data));
+  const bSelf = await call('GET', `/employees/${leaverB.id}`, { token: tokenB });
+  check('alumni can read own employee record', bSelf.status === 200);
+  const bDocs = await call('GET', `/employees/${leaverB.id}/documents`, { token: tokenB });
+  check('alumni can read own documents list', bDocs.status === 200);
+  const bDash = await call('GET', '/dashboard', { token: tokenB });
+  check('alumni operational access blocked (dashboard 403)', bDash.status === 403, JSON.stringify(bDash.data));
+  const bLeaves = await call('GET', '/leaves', { token: tokenB });
+  check('alumni operational access blocked (leave 403)', bLeaves.status === 403);
+  const bCheckin = await call('POST', '/attendance/check-in', { token: tokenB });
+  check('alumni cannot check in (403)', bCheckin.status === 403);
+  const bOther = await call('GET', '/employees/1', { token: tokenB });
+  check('alumni cannot read another employee record (403)', bOther.status === 403);
+  const bNotif = await call('GET', '/notifications', { token: tokenB });
+  check('alumni notifications endpoint blocked (403)', bNotif.status === 403);
+
+  // C: exit date 40 days ago → access ended (old session 401, fresh login 403)
+  const leaverC = await createLeaver('LeaverC');
+  await setResigned(leaverC.id, isoOffset(-40));
+  const cMe = await call('GET', '/auth/me', { token: leaverC.token });
+  check('old session rejected after the 1-month grace period (401)', cMe.status === 401, JSON.stringify(cMe.data));
+  const cDash = await call('GET', '/dashboard', { token: leaverC.token });
+  check('old session blocked from dashboard after grace (401)', cDash.status === 401);
+  const cLogin = await call('POST', '/auth/login', { body: { email: leaverC.email, password: 'Leaver@67890' } });
+  check('fresh login refused after access has ended (403)', cLogin.status === 403, JSON.stringify(cLogin.data));
+
+  // D: no exit date → operational access ends immediately, 1-month alumni window still applies
+  const leaverD = await createLeaver('LeaverD');
+  await setResigned(leaverD.id, null);
+  const dDash = await call('GET', '/dashboard', { token: leaverD.token });
+  check('no-exit-date leaver loses operational access immediately (403)', dDash.status === 403, JSON.stringify(dDash.data));
+  const dMe = await call('GET', '/auth/me', { token: leaverD.token });
+  check(
+    'no-exit-date leaver gets the 1-month alumni window',
+    dMe.status === 200 && dMe.data.user.employmentAccess === 'alumni' && Boolean(dMe.data.user.accessEndsAt),
+    JSON.stringify(dMe.data?.user)
+  );
+  const dMine = await call('GET', '/payroll/mine', { token: leaverD.token });
+  check('no-exit-date leaver can still read payslips in the window', dMine.status === 200);
+  const dLogin = await call('POST', '/auth/login', { body: { email: leaverD.email, password: 'Leaver@67890' } });
+  check('no-exit-date leaver can sign in read-only during grace', dLogin.status === 200 && dLogin.data.user.employmentAccess === 'alumni');
+
+  for (const leaver of [leaverA, leaverB, leaverC, leaverD]) {
+    await call('DELETE', `/employees/${leaver.id}`, { token: admin });
+  }
+
+  // ---------- 2.4: old sessions are invalidated after password change/reset ----------
+  const pwUserEmp = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'Password',
+      last_name: 'Tester',
+      email: 'pw.tester@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Tester',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 32000,
+      create_login: true,
+      login_role: 'employee',
+      login_password: 'PwTester@1234'
+    }
+  });
+  const pwEmpId = pwUserEmp.data?.employee?.id;
+  const pwLogin1 = await call('POST', '/auth/login', { body: { email: 'pw.tester@chakraborty.in', password: 'PwTester@1234' } });
+  const pwToken1 = pwLogin1.data?.token;
+  const pwChange = await call('POST', '/auth/change-password', {
+    token: pwToken1,
+    body: { current_password: 'PwTester@1234', new_password: 'PwTester@5678' }
+  });
+  check(
+    'password change returns a fresh token for the current session',
+    pwChange.status === 200 && typeof pwChange.data.token === 'string',
+    JSON.stringify(pwChange.data)
+  );
+  const pwOld = await call('GET', '/auth/me', { token: pwToken1 });
+  check('token from before a password change is rejected (401)', pwOld.status === 401, JSON.stringify(pwOld.data));
+  const pwToken2 = pwChange.data?.token;
+  const pwNew = await call('GET', '/auth/me', { token: pwToken2 });
+  check('fresh token after password change works', pwNew.status === 200 && pwNew.data.user.mustChangePassword === false);
+  const pwUsers = await call('GET', '/users', { token: admin });
+  const pwUserRow = pwUsers.data.users.find((u) => u.email === 'pw.tester@chakraborty.in');
+  const resetByAdmin = await call('PATCH', `/users/${pwUserRow.id}`, { token: admin, body: { password: 'PwReset@1234' } });
+  check('admin password reset succeeds', resetByAdmin.status === 200 && resetByAdmin.data.user.must_change_password === 1);
+  const pwAfterReset = await call('GET', '/auth/me', { token: pwToken2 });
+  check('existing session is rejected after an admin password reset (401)', pwAfterReset.status === 401, JSON.stringify(pwAfterReset.data));
+  const pwOldPwLogin = await call('POST', '/auth/login', { body: { email: 'pw.tester@chakraborty.in', password: 'PwTester@5678' } });
+  check('old password no longer works after reset', pwOldPwLogin.status === 401);
+  const pwTempLogin = await call('POST', '/auth/login', { body: { email: 'pw.tester@chakraborty.in', password: 'PwReset@1234' } });
+  check('reset password works and forces a change', pwTempLogin.status === 200 && pwTempLogin.data.user.mustChangePassword === true);
+  await call('DELETE', `/employees/${pwEmpId}`, { token: admin });
+
+  // ---------- 2.5: forced password change enforced by the API ----------
+  const gateEmp = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'Gate',
+      last_name: 'Tester',
+      email: 'gate.tester@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Tester',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 32000,
+      create_login: true,
+      login_role: 'employee',
+      login_password: 'GateTemp@1234'
+    }
+  });
+  const gateEmpId = gateEmp.data?.employee?.id;
+  const gateLogin = await call('POST', '/auth/login', { body: { email: 'gate.tester@chakraborty.in', password: 'GateTemp@1234' } });
+  const gateTempToken = gateLogin.data?.token;
+  const gateMe = await call('GET', '/auth/me', { token: gateTempToken });
+  check('forced-password-change user can still read /auth/me', gateMe.status === 200 && gateMe.data.user.mustChangePassword === true);
+  const gateDash = await call('GET', '/dashboard', { token: gateTempToken });
+  check('forced-password-change user is blocked from the dashboard (403)', gateDash.status === 403, JSON.stringify(gateDash.data));
+  const gateLeave = await call('POST', '/leaves', {
+    token: gateTempToken,
+    body: { leave_type: 'Casual', start_date: '2027-03-01', end_date: '2027-03-01', reason: 'gate test' }
+  });
+  check('forced-password-change user is blocked from applying for leave (403)', gateLeave.status === 403);
+  const gateNotif = await call('GET', '/notifications', { token: gateTempToken });
+  check('forced-password-change user notifications endpoint returns 403', gateNotif.status === 403);
+  const gateChange = await call('POST', '/auth/change-password', {
+    token: gateTempToken,
+    body: { current_password: 'GateTemp@1234', new_password: 'GateNew@12345' }
+  });
+  const gateNewToken = gateChange.data?.token;
+  check('forced-password-change user can change password via the API', gateChange.status === 200 && typeof gateNewToken === 'string');
+  const gateDashAfter = await call('GET', '/dashboard', { token: gateNewToken });
+  check('session is unlocked after the forced password change', gateDashAfter.status === 200, JSON.stringify(gateDashAfter.data));
+  const gateNotifAfter = await call('GET', '/notifications', { token: gateNewToken });
+  check('notifications work after the password change', gateNotifAfter.status === 200);
+  await call('DELETE', `/employees/${gateEmpId}`, { token: admin });
+
+  // ---------- 2.6: smaller security hardening ----------
+  let csvOk = false;
+  let csvDetail = 'csvCell export missing';
+  try {
+    const { csvCell } = await import('../client/src/format.js');
+    csvOk =
+      csvCell('=SUM(A1:A3)') === "'=SUM(A1:A3)" &&
+      csvCell('+cmd|calc') === "'+cmd|calc" &&
+      csvCell('-note') === "'-note" &&
+      csvCell('@SUM(A1)') === "'@SUM(A1)" &&
+      csvCell(-1250.5) === '-1250.5' &&
+      csvCell(42) === '42' &&
+      csvCell('Kolkata, India') === '"Kolkata, India"' &&
+      csvCell('say "hi"') === '"say ""hi"""';
+    csvDetail = JSON.stringify([csvCell('=x'), csvCell(-1.5), csvCell('a,b')]);
+  } catch (err) {
+    csvDetail = err.message;
+  }
+  check('CSV export escapes formula prefixes but keeps negative numbers numeric', csvOk, csvDetail);
+
+  // Password minimum raised to 10 characters (new passwords)
+  const shortUser = await call('POST', '/users', {
+    token: admin,
+    body: { name: 'Short Pass', email: 'short.pass@chakraborty.in', password: 'Short1234', role: 'employee' }
+  });
+  check('portal user password shorter than 10 characters is rejected', shortUser.status === 400, JSON.stringify(shortUser.data));
+  const policyUser = await call('POST', '/users', {
+    token: admin,
+    body: { name: 'Policy User', email: 'policy.user@chakraborty.in', password: 'PolicyUser@123', role: 'employee' }
+  });
+  check('portal user with a 10+ character password is created', policyUser.status === 201, JSON.stringify(policyUser.data));
+  const policyUserId = policyUser.data?.user?.id;
+  const shortReset = await call('PATCH', `/users/${policyUserId}`, { token: admin, body: { password: 'Short1234' } });
+  check('admin password reset shorter than 10 characters is rejected', shortReset.status === 400);
+  const policyLogin = await call('POST', '/auth/login', { body: { email: 'policy.user@chakraborty.in', password: 'PolicyUser@123' } });
+  const shortChange = await call('POST', '/auth/change-password', {
+    token: policyLogin.data?.token,
+    body: { current_password: 'PolicyUser@123', new_password: 'Short1234' }
+  });
+  check('self password change shorter than 10 characters is rejected', shortChange.status === 400, JSON.stringify(shortChange.data));
+  const okChange = await call('POST', '/auth/change-password', {
+    token: policyLogin.data?.token,
+    body: { current_password: 'PolicyUser@123', new_password: 'PolicyUser@456' }
+  });
+  check('self password change with 10+ characters succeeds', okChange.status === 200, JSON.stringify(okChange.data));
+  const shortEmpLogin = await call('POST', '/employees', {
+    token: hr,
+    body: {
+      first_name: 'Short',
+      last_name: 'Login',
+      email: 'short.login@chakraborty.in',
+      department_id: engDept.id,
+      designation: 'Tester',
+      joining_date: '2026-01-05',
+      employment_type: 'Full-time',
+      status: 'Active',
+      monthly_salary: 30000,
+      create_login: true,
+      login_role: 'employee',
+      login_password: 'Short1234'
+    }
+  });
+  check('employee portal login password shorter than 10 characters is rejected', shortEmpLogin.status === 400, JSON.stringify(shortEmpLogin.data));
+  if (shortEmpLogin.data?.employee?.id) await call('DELETE', `/employees/${shortEmpLogin.data.employee.id}`, { token: admin });
+  await call('DELETE', `/users/${policyUserId}`, { token: admin });
+
+  // JSON body limit: small globally, large only on authenticated upload/import routes
+  const bigPayload = JSON.stringify({ email: 'admin@chakraborty.in', password: 'Admin@123', pad: 'x'.repeat(150 * 1024) });
+  const bigLoginRes = await fetch(`${base}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: bigPayload
+  });
+  check('oversized JSON body is rejected with 413 on general routes', bigLoginRes.status === 413, `status ${bigLoginRes.status}`);
+  const largeBase64 = Buffer.alloc(150 * 1024, 'a').toString('base64');
+  const unauthUpload = await fetch(`${base}/employees/1/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: 'Unauth upload',
+      category: 'Other',
+      file_name: 'large.txt',
+      mime_type: 'text/plain',
+      data: largeBase64
+    })
+  });
+  check('unauthenticated large upload is rejected with 401 before body parsing', unauthUpload.status === 401, `status ${unauthUpload.status}`);
+  const largeDoc = await call('POST', '/employees/1/documents', {
+    token: hr,
+    body: {
+      title: 'Large document',
+      category: 'Other',
+      file_name: 'large.txt',
+      mime_type: 'text/plain',
+      data: largeBase64
+    }
+  });
+  check('authenticated document upload larger than 100 KB succeeds', largeDoc.status === 201, JSON.stringify(largeDoc.data));
+  const largeDocId = largeDoc.data?.document?.id ?? largeDoc.data?.id;
+  if (largeDocId) await call('DELETE', `/documents/${largeDocId}`, { token: admin });
+
+  // Content-Security-Policy header
+  const healthForCsp = await fetch(`${base}/health`);
+  const csp = healthForCsp.headers.get('content-security-policy') || '';
+  check(
+    'Content-Security-Policy allows data: images and blocks framing/objects',
+    csp.includes("default-src 'self'") &&
+      /img-src[^;]*data:/.test(csp) &&
+      csp.includes("frame-ancestors 'none'") &&
+      csp.includes("object-src 'none'"),
+    csp
+  );
+
+  // Per-IP login limit (kept last: it exhausts this test client's IP quota)
+  for (let i = 0; i < 30; i += 1) {
+    await call('POST', '/auth/login', { body: { email: `ipprobe${i}@test.in`, password: 'wrong-password' } });
+  }
+  const ipLimited = await call('POST', '/auth/login', { body: { email: 'admin@chakraborty.in', password: 'Admin@123' } });
+  check('per-IP login limit blocks even valid credentials from the same address (429)', ipLimited.status === 429, JSON.stringify(ipLimited.data));
+  const ipLimitedNewEmail = await call('POST', '/auth/login', { body: { email: 'another.new@test.in', password: 'wrong-password' } });
+  check('per-IP login limit blocks attempts across different accounts (429)', ipLimitedNewEmail.status === 429);
+  const spoofedIpLogin = await fetch(`${base}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.9' },
+    body: JSON.stringify({ email: 'admin@chakraborty.in', password: 'Admin@123' })
+  });
+  check('X-Forwarded-For is ignored unless TRUST_PROXY is configured', spoofedIpLogin.status === 429, `status ${spoofedIpLogin.status}`);
 } catch (err) {
   failures += 1;
   console.error('TEST RUN ERROR:', err);

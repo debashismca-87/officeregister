@@ -2,7 +2,7 @@
 
 Reviewed 30 December 2026. This is a work list for the AI coder (or developer) fixing the portal.
 
-**State at review:** the client builds and `npm test` passes 118 of 118, but the app is not ready for real staff data.
+**State at first review:** the client builds and `npm test` passes 118 of 118, but the app is not ready for real staff data.
 
 **Review coverage:** all server, client and test code was read, except most of `client/src/styles.css`. `docs/api-reference.md`, `docs/database.md` and `docs/ui-design.md` were not reviewed. `npm audit` was not run.
 
@@ -12,6 +12,85 @@ Reviewed 30 December 2026. This is a work list for the AI coder (or developer) f
 - **From code:** found by reading; confirm it before fixing.
 
 Line numbers are from the review date and will move as you edit.
+
+## Second review: 30 December 2026, evening
+
+**Result:** Phase 1 is fixed. Phase 2 is mostly fixed, but the new owner rules can be bypassed. Do the items in this section **before** Phase 3. Everything in Phases 3 to 5 is still open except where the table says otherwise.
+
+**Checks run:** `npm test` 231 of 231 passed, browser tests 19 of 19 passed, the client builds, `npm audit` found 0 vulnerabilities.
+
+| Items | Status |
+|---|---|
+| 1.1 to 1.6 | Fixed. Existing databases still need N7 |
+| 2.1 Own leave and pay | Partly fixed: see N1, N2, N3 |
+| 2.2 Admin email | Fixed for HR; a non-owner admin can still change an owner's login (N1) |
+| 2.3 Resigned access | Partly fixed: see N4, N5, N6 |
+| 2.4, 2.5 | Fixed |
+| 2.6 | Fixed; see N9 for a side effect of the login limit |
+| 3.1 to 3.6 | Open |
+| 4.1 to 4.8 | Open. 4.1, 4.3, 4.4, 4.5 and 4.7 were reproduced again |
+| 5.1 Date-dependent tests | Open. Failed on 5 of 6 simulated dates, including 1 January 2027 |
+| 5.2 Browser tests | Partly done: paging, login page and delete dialog only; not in CI |
+| 5.3 Seed safety | Open: `npm run seed` still wipes without asking |
+| 5.4 Git, engines, audit | Git and audit done; `engines` still missing |
+
+### N1. A non-owner admin can take over or remove the owner (critical)
+
+- **Evidence:** Reproduced. A non-owner admin reset the owner's password and signed in as the owner. They could also delete the only owner, leaving none.
+- **Where:** `PATCH /:id` and `DELETE /:id` in `server/routes/users.mjs`; from code, `DELETE /:id` in `server/routes/employees.mjs` also deletes a linked owner login.
+- **Fix:** only an owner may change or delete an owner's account (password, email, role, active, employee link). Always keep at least one active owner. Apply the same rule to the employee delete and to email changes through `PUT /employees/:id`.
+- **Done when:** each of those requests from a non-owner admin returns 403, and removing the last active owner is refused.
+
+### N2. The pay rules can be bypassed by changing account links or roles (critical)
+
+- **Evidence:** Reproduced. A non-owner admin unlinked their own login from their employee record, gave themselves a 500,000 bonus, marked it Paid and linked it again. They also demoted an HR user, edited that person's payslip and restored the role.
+- **Where:** `employee_id` and `role` in `PATCH /:id`, `server/routes/users.mjs`
+- **Fix:** nobody may change their own employee link. Only an owner may change the role or employee link of an HR or admin account, or grant those roles.
+- **Done when:** both sequences are refused at the first step.
+
+### N3. HR can lock out the owner through the employee record (critical)
+
+- **Evidence:** Reproduced when the owner is linked to an employee. HR set the record to Resigned with a past exit date; the owner's session and login were both refused.
+- **Where:** `PUT /:id` in `server/routes/employees.mjs`
+- **Fix:** only an owner may change `status` or `exit_date` for an HR or admin employee. Nobody may resign the last active owner.
+
+### N4. Resigned staff with no exit date keep access forever
+
+- **Evidence:** Reproduced by simulating a date one year later: login still worked, with a new end date a month ahead.
+- **Where:** `getEmploymentAccess` in `server/access.mjs`. With no exit date it counts one month from today, every day.
+- **Fix:** require an exit date when setting Resigned, including CSV import. For existing rows without one, use a fixed stored date, not today.
+
+### N5. Staff serving notice cannot check in or be paid
+
+- **Evidence:** Reproduced. With status Resigned and exit date 31 January 2027, access is full, but check-in returns 400 and no January payslip is generated.
+- **Where:** `server/routes/attendance.mjs` (check-in), `server/routes/leaves.mjs` (apply), `server/routes/payroll.mjs` (generate; see 3.3)
+- **Fix:** use one shared rule everywhere: a person is employed up to and including their exit date.
+
+### N6. Former HR and admins cannot see their payslips
+
+- **Evidence:** API responses reproduced (`/payroll` 403, `/payroll/mine` 200); the page behaviour is from code.
+- **Where:** `client/src/pages/Payroll.jsx:24`, `buildNav` in `client/src/components/Layout.jsx`
+- **Problem:** the page picks the payroll register by role, so former HR staff get an error instead of their payslips. The menu also shows links they cannot use.
+- **Fix:** when `employmentAccess` is `alumni`, always show `MyPayslips` and the two-item menu.
+
+### N7. The existing database still has demo passwords
+
+- **Evidence:** checked read-only. All 5 accounts in `server/data/officeregister.db` still use a demo password, including the owner. Hiding them on the login page does not change this.
+- **Fix:** for real use, start with a new empty database and `npm run create-admin`. Do not delete the current file without the owner's approval.
+
+### N8. Mark paid is blocked for the whole month
+
+- **Evidence:** Reproduced. If one Processed payslip belongs to HR or an admin, HR cannot use Mark paid for anyone. A sole owner linked to an employee cannot process their own payslip or approve their own leave, and nobody else can either.
+- **Fix:** pay the permitted payslips, skip the rest and report how many were skipped.
+- **OWNER DECISION (Q9):** who approves the owner's own leave and pay when there is only one owner.
+
+### N9. Smaller issues
+
+- **Upload date is blank in My documents** (from code): `client/src/pages/Profile.jsx:364` reads `created_at`, but the API returns `uploaded_at`.
+- **Office-wide login block:** 30 failed logins from one address block everyone behind it for up to 15 minutes, even with correct passwords. In one office, staff usually share an address. Raise the limit or slow down attempts instead. Behind a proxy, `TRUST_PROXY` must be set.
+- **Stale message** (from code): after a forced password change, My documents keeps showing the earlier 403 message until the page is reloaded.
+- **Browser tests pass silently when `agent-browser` is missing.** Make them fail in CI instead.
+- **Phase 2 work is not committed.** Commit it before starting the next fixes.
 
 ## Instructions for the AI coder
 
@@ -265,14 +344,15 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 
 | No. | Question | Suggested answer |
 |---|---|---|
-| Q1 | Who approves leave and pay changes for HR and admins? | Never yourself; another admin or HR user must do it |
-| Q2 | When does a resigned person lose access? | After the exit date |
+| Q1 | Who approves leave and pay changes for HR and admins? | **Answered:** the Owner of the company/organization. Implemented as `users.is_owner` (company owner): only an owner can review HR/administrator leave and change/delete/process/mark-paid HR/administrator pay; nobody approves their own leave, payslip or pay. `create-admin` and the seeded admin are owners; owners can designate other admins. |
+| Q2 | When does a resigned person lose access? | **Answered:** access ends after the exit date (immediately if no exit date is set), but former staff keep **1 month** of access to payslips and other formalities (read-only window for own payslips, own documents/downloads, own profile, password change), then no access. |
 | Q3 | How is a part month's salary calculated? | Follow the company's existing written policy |
 | Q4 | Which days reduce pay? | Approved Unpaid leave; decide Absent and unmarked days explicitly |
 | Q5 | What are the correct professional tax and ESI rules? | Ask the accountant |
 | Q6 | Should staff see Draft payslips? | No, only Processed and Paid |
 | Q7 | Who can cancel approved leave? | HR or admin, before the leave starts |
 | Q8 | Should year-end leave be split between years? | Yes |
+| Q9 | Who approves the owner's own leave and pay if there is only one owner? | Appoint a second owner |
 
 ## What to keep
 
@@ -285,7 +365,7 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 ## Final check before real use
 
 - [ ] Every Phase 1 and Phase 2 item is done and tested.
-- [ ] The owner has answered Q1 to Q8, and payroll results match hand-calculated examples.
+- [ ] The owner has answered Q1 to Q9, and payroll results match hand-calculated examples.
 - [ ] `npm run build`, `npm test` and the browser tests pass.
 - [ ] Migrations were tested on a copy of the existing database.
 - [ ] `JWT_SECRET` is set, demo accounts are gone and HTTPS is on.

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { db, nextEmployeeCode } from '../db.mjs';
 import { authRequired, hashPassword, requireRole } from '../auth.mjs';
 import {
@@ -159,7 +159,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
   res.json({ items, total, page, pageSize, totalPages });
 });
 
-router.post('/import', requireRole('admin', 'hr'), (req, res) => {
+router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' }), (req, res) => {
   const body = req.body ?? {};
   const rows = Array.isArray(body.rows) ? body.rows : [];
   if (rows.length === 0) return res.status(400).json({ error: 'The CSV file has no data rows.' });
@@ -306,8 +306,8 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
       return res.status(403).json({ error: 'Only an administrator can grant admin access.' });
     }
     loginPassword = typeof body.login_password === 'string' ? body.login_password : '';
-    if (loginPassword.length < 6) {
-      return res.status(400).json({ error: 'Portal password must be at least 6 characters.' });
+    if (loginPassword.length < 10) {
+      return res.status(400).json({ error: 'Portal password must be at least 10 characters.' });
     }
     const dupUser = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(data.email);
     if (dupUser) {
@@ -398,8 +398,34 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     .get(data.email, id);
   if (dupEmp) return res.status(409).json({ error: 'Another employee already uses this email address.' });
 
-  const linked = db.prepare('SELECT id, email FROM users WHERE employee_id = ?').get(id);
-  if (linked && linked.email.toLowerCase() !== data.email) {
+  const linked = db.prepare('SELECT id, email, role FROM users WHERE employee_id = ?').get(id);
+
+  // Owner decision Q1: nobody changes their own salary/statutory flags; pay changes for
+  // HR/administrator employees require a company owner.
+  const payFieldsChanged =
+    Number(existing.monthly_salary) !== Number(data.monthly_salary) ||
+    Number(existing.pf_enabled) !== Number(data.pf_enabled) ||
+    Number(existing.esi_enabled) !== Number(data.esi_enabled) ||
+    Number(existing.pt_enabled) !== Number(data.pt_enabled);
+  if (payFieldsChanged) {
+    if (req.user.employeeId != null && req.user.employeeId === id) {
+      return res.status(403).json({ error: 'You cannot change your own salary or statutory settings.' });
+    }
+    if (linked && ['admin', 'hr'].includes(linked.role) && !req.user.isOwner) {
+      return res.status(403).json({
+        error: 'Salary and statutory changes for HR and administrators can only be made by a company owner.'
+      });
+    }
+  }
+
+  // The linked login email is only synced when the employee's own email changes. (Comparing the
+  // login email to the employee email would rewrite logins that intentionally differ, e.g. hr@….)
+  const employeeEmailChanged = existing.email.toLowerCase() !== data.email.toLowerCase();
+
+  if (linked && employeeEmailChanged) {
+    if (linked.role === 'admin' && req.user.role !== 'admin') {
+      return res.status(403).json({ error: "Only an administrator can change an administrator's login email." });
+    }
     const clash = db
       .prepare('SELECT id FROM users WHERE lower(email) = lower(?) AND id != ?')
       .get(data.email, linked.id);
@@ -443,7 +469,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
       id
     );
 
-    if (linked && linked.email.toLowerCase() !== data.email) {
+    if (linked && employeeEmailChanged) {
       db.prepare('UPDATE users SET email = ? WHERE id = ?').run(data.email, linked.id);
     }
     db.exec('COMMIT');
@@ -469,7 +495,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
   res.json({ employee, login, onboarding: onboardingSummary(id) });
 });
 
-router.patch('/:id/photo', (req, res) => {
+router.patch('/:id/photo', express.json({ limit: '10mb' }), (req, res) => {
   const id = Number(req.params.id);
   if (req.user.role === 'employee' && req.user.employeeId !== id) {
     return res.status(403).json({ error: 'You can only change your own photo.' });

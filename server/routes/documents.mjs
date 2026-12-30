@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole } from '../auth.mjs';
 import { DOCUMENT_CATEGORIES, str } from '../util.mjs';
@@ -41,7 +41,7 @@ router.get('/employees/:id/documents', (req, res) => {
   res.json({ documents });
 });
 
-router.post('/employees/:id/documents', requireRole('admin', 'hr'), (req, res) => {
+router.post('/employees/:id/documents', requireRole('admin', 'hr'), express.json({ limit: '10mb' }), (req, res) => {
   const employeeId = Number(req.params.id);
   const body = req.body ?? {};
   const title = str(body.title).slice(0, 150);

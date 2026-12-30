@@ -162,8 +162,8 @@ Implemented in `server/routes/employees.mjs`.
 - **Email:** lowercased, unique across employees; when a linked portal user exists and the employee's email changes, the login email is updated in the same transaction (must remain unique among users). Creating an employee with a login also requires the email to be unused on `users`.
 - **Reporting manager:** optional; must be an existing employee; on update cannot be the employee themselves.
 - **Dates:** `dob`, `joining_date`, `probation_end_date`, `confirmation_date`, `exit_date` (when provided) must be valid calendar dates.
-- **Status / exit:** exit fields are stored as sent; the client clears exit date/reason unless status is Resigned. Resigned employees are excluded from register/dashboard/onboarding workspace/payroll generation; they can still be listed and edited.
-- **Portal login (create):** `create_login` requires password ≥ 6 chars; role employee/hr (admin only by an admin caller); creates `users` row with `must_change_password = 1` and `active = 1`.
+- **Status / exit:** exit fields are stored as sent; the client clears exit date/reason unless status is Resigned. Resigned employees are excluded from register/dashboard/onboarding workspace/payroll generation; they can still be listed and edited. Portal access for a resigned employee follows the exit-date rule under Authentication below. Changing the employee email syncs the linked login email **only when the employee's own email changes**; changing an administrator's login email through the employee record is admin-only (403 for HR). Salary and statutory flags cannot be changed by the employee themselves (403), and changes for HR/administrator records require a company owner (403).
+- **Portal login (create):** `create_login` requires password ≥ 10 chars; role employee/hr (admin only by an admin caller); creates `users` row with `must_change_password = 1` and `active = 1`.
 - **Portal login (update):** login role/active/password are not editable from the employee form; administrators manage them in Portal users.
 - **Photo:** manager or the employee themselves; data URL PNG/JPEG/WebP; ≤ 1.5 MB string; `null` removes.
 - **Import:** up to 500 rows; rows are validated independently; `department` resolves by department name/code/numeric id (case-insensitive for names/codes); duplicate emails within the batch or database are rejected per row; valid rows are inserted in one transaction; row numbers in errors are `index + 2` (CSV header is line 1).
@@ -173,11 +173,16 @@ Implemented in `server/routes/employees.mjs`.
 
 Implemented in `server/routes/users.mjs` (admin only).
 
-- **Create:** name required; valid email (lowercased, unique among users); password ≥ 6; role ∈ admin/hr/employee; optional `employee_id` must exist and not already be linked to another user. New users start `active = 1`, `must_change_password = 1`.
-- **Update:** any subset of name/email/role/active/password/employee_id. Setting a non-empty password hashes it and sets `must_change_password = 1`. Email unique; employee link unique excluding self. **Self-protection:** an admin cannot set their own `active = 0` or change their own role away from `admin`; cannot delete themselves.
+- **Create:** name required; valid email (lowercased, unique among users); password ≥ 10; role ∈ admin/hr/employee; optional `employee_id` must exist and not already be linked to another user. New users start `active = 1`, `must_change_password = 1`, `is_owner = 0`. Only a company owner may create another owner (`is_owner: true`, admin role only) — 403 otherwise.
+- **Update:** any subset of name/email/role/active/password/employee_id/is_owner. Setting a non-empty password (≥ 10) hashes it, sets `must_change_password = 1`, and increments `token_version` (all existing sessions are rejected 401). Email unique; employee link unique excluding self. **Self-protection:** an admin cannot set their own `active = 0`, change their own role away from `admin`, or remove their own owner status; cannot delete themselves. Only a company owner can change `is_owner` (403 otherwise); only admin-role accounts can be owners (400); removing the admin role also clears owner status.
 - **Delete:** allowed for other users; the employee record stays and is just unlinked (`employee_id` on the user row is gone; other data untouched).
-- **Password change:** `POST /auth/change-password` verifies the current password, sets a new hash (≥ 6) and clears `must_change_password`. Audited as "changed password".
-- **Login rate limit:** 10 failed attempts per `ip|email` in 15 minutes → 429 (in-memory; cleared on success/restart).
+- **Password change:** `POST /auth/change-password` verifies the current password, sets a new hash (≥ 10), clears `must_change_password`, increments `token_version` (every older token is rejected 401), and returns a fresh `token` for the current session. Audited as "changed password".
+- **Session invalidation:** JWT payloads carry `tv` (the user's `token_version`); `authRequired` rejects tokens whose version no longer matches the user row. Password change and admin password reset bump the version.
+- **Forced password change:** while `must_change_password = 1`, `authRequired` returns 403 for every API endpoint except `GET /auth/me` and `POST /auth/change-password` (the notification bell ignores the 403 quietly).
+- **Company owner & approvals (owner decision Q1):** a company owner is an `admin` portal user with `is_owner = 1` (`create-admin` creates an owner; the seeded admin is an owner; owners can designate other admins as owners in Portal users). Nobody may review their own leave, edit or delete their own payslip, mark their own payslip paid, or change their own salary/PF/ESI/PT flags (403). Leave requests belonging to HR or administrator employees may only be reviewed by a company owner. Payslip edits/deletes, salary/statutory changes and bulk mark-paid for HR or administrator employees require a company owner (403); an owner cannot mark their own payslip paid. The UI hides/disables those actions with explanatory text.
+- **Resigned employee access (owner decision Q2):** a portal user linked to a Resigned employee keeps full access through their `exit_date` (inclusive). After the exit date they get a **one-month read-only window** (exit date + 1 calendar month, day clamped; when no exit date is set, operational access ends immediately and the window starts from today) limited to `GET /auth/me`, password change, `GET /payroll/mine`, own employee record (`GET /employees/:id`) and own documents list/download. Every other endpoint returns 403 with an explanatory message. After the window ends, existing tokens return 401 and fresh logins are refused 403. The client redirects alumni to Payslips/Profile, shows a banner, hides the bell/photo editing, and lists own documents on Profile.
+- **Login rate limit:** 10 failed attempts per `ip|email` and 30 failed attempts per IP across all accounts in 15 minutes → 429 (in-memory; email+IP key cleared on success/restart). `TRUST_PROXY` configures Express `trust proxy` (hop count, `true`, or IP/CIDR list) only when running behind a reverse proxy; otherwise `X-Forwarded-For` is ignored.
+- **Smaller hardening:** new passwords are ≥ 10 characters everywhere (change, admin reset, user creation, employee portal login, `create-admin`); general JSON bodies are capped at 100 KB with 10 MB allowed only on authenticated import/upload/photo routes; responses carry a Content-Security-Policy (`default-src 'self'`, `img-src 'self' data: blob:`, `frame-ancestors 'none'`, `object-src 'none'`, inline styles allowed); CSV export prefixes text cells starting with `=`, `+`, `-`, `@` (or tab/CR) with `'` while keeping numeric values (including negatives) numeric.
 
 ## Notification catalogue
 
@@ -220,8 +225,8 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 
 ## First-login password policy
 
-- `must_change_password = 1` when: a portal user is created; a user's password is reset by an admin (PATCH with non-empty `password`); an employee is created with a portal login.
-- The SPA redirects any signed-in user with `mustChangePassword` to `/profile` (and other routes navigate back to `/profile`) until they submit `POST /auth/change-password` (which clears the flag). The API itself does not block other endpoints for such users — this is a client-side gate by design (documented limitation).
+- `must_change_password = 1` when: a portal user is created; a user's password is reset by an admin (PATCH with non-empty `password`); an employee is created with a portal login. Password changes and resets also increment `token_version`, invalidating older sessions.
+- While `must_change_password = 1` the **API itself** returns 403 for everything except `GET /auth/me` and `POST /auth/change-password`; the SPA also redirects to `/profile` until the password is changed (which clears the flag and returns a fresh session token).
 - `must_change_password` is returned in `user` objects (`/auth/login`, `/auth/me`) and `login` objects (`GET /employees/:id`, `/users`).
 
 ## Limits and constants reference
@@ -246,9 +251,12 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 | CSV import max rows | 500 per request (employees, holidays) | employees.mjs / holidays.mjs |
 | Leave date window | ±2 years from the current year (`LEAVE_YEAR_WINDOW`) | util.mjs / routes/leaves.mjs |
 | Leave max range | 366 inclusive calendar days (`MAX_LEAVE_RANGE_DAYS`) | util.mjs / routes/leaves.mjs |
-| JSON body limit | 10 MB | index.mjs |
-| Password minimum | 6 characters | auth routes / users |
+| JSON body limit | 100 KB default; 10 MB on authenticated import/upload/photo routes | index.mjs + route-level parsers |
+| Password minimum | 10 characters (all new passwords) | auth routes / users / employees / create-admin |
 | Token lifetime | 12 hours | auth.mjs |
-| Login rate limit | 10 failures / 15 min per ip+email | routes/auth.mjs |
+| Session invalidation | JWT `tv` matches `users.token_version`; bumped on password change/reset | auth.mjs |
+| Login rate limit | 10 failures / 15 min per ip+email; 30 failures / 15 min per IP | routes/auth.mjs |
+| Reverse proxy trust | `TRUST_PROXY` env (unset by default; X-Forwarded-For ignored) | index.mjs |
+| Content-Security-Policy | `default-src 'self'`; `img-src 'self' data: blob:`; `frame-ancestors 'none'`; `object-src 'none'` | index.mjs |
 | Notification panel | latest 40, refresh 60s + on focus | notifications.mjs / NotificationBell.jsx |
 | Audit report | latest 250 shown; API limit 1–300 | Reports.jsx / audit.mjs |

@@ -30,6 +30,7 @@ export default function Leave() {
 }
 
 function LeaveApprovals() {
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusParam = searchParams.get('status');
   const activeTab = STATUS_TABS.includes(statusParam) ? statusParam : 'All';
@@ -82,6 +83,21 @@ function LeaveApprovals() {
 
   function changeTab(tab) {
     setSearchParams(tab === 'All' ? {} : { status: tab }, { replace: true });
+  }
+
+  // Owner decision Q1: nobody reviews their own leave; HR/admin leave needs a company owner.
+  function isOwnLeave(leave) {
+    return user.employeeId != null && leave.employee_id === user.employeeId;
+  }
+  function canReview(leave) {
+    if (isOwnLeave(leave)) return false;
+    const staffTarget = leave.employee_portal_role === 'admin' || leave.employee_portal_role === 'hr';
+    if (staffTarget && !user.isOwner) return false;
+    return true;
+  }
+  function reviewBlockedHint(leave) {
+    if (isOwnLeave(leave)) return user.isOwner ? 'Awaiting another owner' : 'Awaiting owner approval';
+    return 'Company owner approval required';
   }
 
   return (
@@ -220,13 +236,17 @@ function LeaveApprovals() {
                       </td>
                       <td>
                         {leave.status === 'Pending' ? (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setReview(leave)}
-                          >
-                            Review
-                          </button>
+                          canReview(leave) ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setReview(leave)}
+                            >
+                              Review
+                            </button>
+                          ) : (
+                            <span className="entity-meta">{reviewBlockedHint(leave)}</span>
+                          )
                         ) : null}
                       </td>
                     </tr>

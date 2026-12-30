@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { Upload } from 'lucide-react';
-import { api } from '../api.js';
+import { useEffect, useState } from 'react';
+import { Download, FileText, Upload } from 'lucide-react';
+import { api, apiDownload, saveBlob, setToken } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
 import { Alert, Avatar, Badge, Field, PageHeader, StatusBadge } from '../ui.jsx';
-import { roleLabel } from '../format.js';
+import { formatDate, roleLabel } from '../format.js';
 
 export default function Profile() {
   const { user, employee, refresh } = useAuth();
@@ -14,12 +14,48 @@ export default function Profile() {
   const [pwError, setPwError] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [documents, setDocuments] = useState(null);
+  const [docError, setDocError] = useState('');
+  const [downloadingId, setDownloadingId] = useState(null);
+
+  useEffect(() => {
+    if (!employee) return undefined;
+    let active = true;
+    api(`/employees/${employee.id}/documents`)
+      .then((res) => {
+        if (active) {
+          setDocuments(res.documents);
+          setDocError('');
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setDocuments([]);
+          setDocError(err.message);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [employee?.id]);
+
+  async function downloadDocument(doc) {
+    setDownloadingId(doc.id);
+    try {
+      const { blob, filename } = await apiDownload(`/documents/${doc.id}/download`);
+      saveBlob(blob, filename || doc.file_name || doc.title);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setDownloadingId(null);
+    }
+  }
 
   async function changePassword(event) {
     event.preventDefault();
     setPwError('');
-    if (passwords.next.length < 6) {
-      setPwError('New password must be at least 6 characters.');
+    if (passwords.next.length < 10) {
+      setPwError('New password must be at least 10 characters.');
       return;
     }
     if (passwords.next !== passwords.confirm) {
@@ -28,10 +64,12 @@ export default function Profile() {
     }
     setPwBusy(true);
     try {
-      await api('/auth/change-password', {
+      const updated = await api('/auth/change-password', {
         method: 'POST',
         body: { current_password: passwords.current, new_password: passwords.next }
       });
+      // A password change invalidates every older session; keep this one going with the fresh token.
+      if (updated?.token) setToken(updated.token);
       toast.success('Password updated.');
       setPasswords({ current: '', next: '', confirm: '' });
       await refresh();
@@ -102,6 +140,15 @@ export default function Profile() {
         </Alert>
       ) : null}
 
+      {user.employmentAccess === 'alumni' ? (
+        <Alert tone="warning">
+          <span>
+            <strong>Your employment has ended.</strong> Portal access is limited to your payslips and formal documents
+            {user.accessEndsAt ? ` until ${formatDate(user.accessEndsAt)}` : ' for one month after your exit'}.
+          </span>
+        </Alert>
+      ) : null}
+
       <div className="dash-grid">
         <section className="panel col-5" aria-labelledby="account-heading">
           <div className="panel-head">
@@ -117,7 +164,7 @@ export default function Profile() {
                   photo={employee?.photo}
                   size="lg"
                 />
-                {employee ? (
+                {employee && user.employmentAccess !== 'alumni' ? (
                   <div className="profile-photo-actions">
                     <label className="btn btn-secondary btn-sm">
                       <Upload size={13} aria-hidden="true" /> {photoBusy ? 'Saving…' : employee.photo ? 'Change' : 'Add photo'}
@@ -154,6 +201,7 @@ export default function Profile() {
                   <Badge tone={user.role === 'admin' ? 'violet' : user.role === 'hr' ? 'blue' : 'neutral'}>
                     {roleLabel(user.role)}
                   </Badge>
+                  {user.isOwner ? <Badge tone="amber">Company owner</Badge> : null}
                 </dd>
               </div>
               <div>
@@ -197,12 +245,13 @@ export default function Profile() {
                     />
                   </Field>
                 </div>
-                <Field label="New password" htmlFor="pw-next" hint="At least 6 characters.">
+                <Field label="New password" htmlFor="pw-next" hint="At least 10 characters.">
                   <input
                     id="pw-next"
                     className="input"
                     type="password"
                     autoComplete="new-password"
+                    minLength={10}
                     value={passwords.next}
                     onChange={(event) =>
                       setPasswords((prev) => ({ ...prev, next: event.target.value }))
@@ -278,6 +327,57 @@ export default function Profile() {
                 Your portal account is not linked to an employee record. HR can link it so self-service attendance,
                 leave and payslips become available.
               </p>
+            )}
+          </div>
+        </section>
+
+        <section className="panel col-12" aria-labelledby="documents-heading">
+          <div className="panel-head">
+            <h2 id="documents-heading">My documents</h2>
+          </div>
+          <div className="panel-body">
+            {!employee ? (
+              <p className="confirm-text">
+                Documents shared with your employee record will appear here once HR links your account.
+              </p>
+            ) : documents === null ? (
+              <p className="entity-meta">Loading documents…</p>
+            ) : documents.length === 0 ? (
+              <p className="confirm-text">
+                {docError ||
+                  'No documents have been shared with you yet. Contact HR if you need copies of formal documents such as experience or relieving letters.'}
+              </p>
+            ) : (
+              <>
+                {docError ? <Alert>{docError}</Alert> : null}
+                <ul className="doc-list">
+                  {documents.map((doc) => (
+                    <li key={doc.id} className="doc-item">
+                      <span className="doc-icon" aria-hidden="true">
+                        <FileText size={16} />
+                      </span>
+                      <div className="doc-info">
+                        <div className="doc-name">{doc.title}</div>
+                        <div className="entity-meta">
+                          {doc.category}
+                          {doc.file_name ? ` · ${doc.file_name}` : ''} · Uploaded{' '}
+                          {formatDate((doc.created_at || '').slice(0, 10))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        onClick={() => downloadDocument(doc)}
+                        disabled={downloadingId === doc.id}
+                        title={`Download ${doc.title}`}
+                        aria-label={`Download ${doc.title}`}
+                      >
+                        <Download size={16} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
           </div>
         </section>

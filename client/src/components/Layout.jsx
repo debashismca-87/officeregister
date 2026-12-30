@@ -22,8 +22,14 @@ import { roleLabel } from '../format.js';
 import NotificationBell from './NotificationBell.jsx';
 import CommandPalette from './CommandPalette.jsx';
 
-function buildNav(role) {
+function buildNav(role, employmentAccess) {
   if (role === 'employee') {
+    if (employmentAccess === 'alumni') {
+      return [
+        { to: '/payroll', label: 'Payslips', icon: Wallet },
+        { to: '/profile', label: 'Profile', icon: UserRound }
+      ];
+    }
     return [
       { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/attendance', label: 'My attendance', icon: CalendarCheck },
@@ -73,7 +79,8 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const navItems = buildNav(user.role);
+  const isAlumni = user.employmentAccess === 'alumni';
+  const navItems = buildNav(user.role, user.employmentAccess);
   const firstName = employee?.first_name || user.name.split(' ')[0];
   const lastName = employee?.last_name || user.name.split(' ').slice(1).join(' ');
   const displayName = employee ? `${employee.first_name} ${employee.last_name}` : user.name;
@@ -103,7 +110,7 @@ export default function Layout() {
               </span>
             </Link>
             <div className="sidebar-head-actions">
-              <NotificationBell />
+              {!isAlumni ? <NotificationBell /> : null}
               <button
                 type="button"
                 className="btn btn-ghost btn-icon sidebar-close"
@@ -160,7 +167,7 @@ export default function Layout() {
               <Menu size={20} aria-hidden="true" />
             </button>
             <span className="mobile-brand">Chakraborty Enterprise</span>
-            <NotificationBell />
+            {!isAlumni ? <NotificationBell /> : null}
             <Link to="/profile" className="mobile-avatar" aria-label="My profile">
               <Avatar first={firstName} last={lastName} deptCode={deptCode} photo={photo} size="sm" />
             </Link>

@@ -78,6 +78,8 @@ db.exec(`
     employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
     active INTEGER NOT NULL DEFAULT 1,
     must_change_password INTEGER NOT NULL DEFAULT 0,
+    is_owner INTEGER NOT NULL DEFAULT 0,
+    token_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -234,7 +236,9 @@ function ensureColumn(table, column, ddl) {
     .map((c) => c.name);
   if (!columns.includes(column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl};`);
+    return true;
   }
+  return false;
 }
 
 ensureColumn('employees', 'reporting_manager_id', 'INTEGER');
@@ -248,6 +252,15 @@ ensureColumn('employees', 'esi_enabled', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('employees', 'pt_enabled', 'INTEGER NOT NULL DEFAULT 1');
 
 ensureColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('users', 'token_version', 'INTEGER NOT NULL DEFAULT 0');
+const addedOwnerColumn = ensureColumn('users', 'is_owner', 'INTEGER NOT NULL DEFAULT 0');
+if (addedOwnerColumn) {
+  // Existing databases: promote the earliest administrator to company owner so the
+  // owner-approval rules have someone who can approve HR/admin leave and pay changes.
+  db.exec(
+    "UPDATE users SET is_owner = 1 WHERE id = (SELECT MIN(id) FROM users WHERE role = 'admin')"
+  );
+}
 ensureColumn('leave_requests', 'half_day', 'INTEGER NOT NULL DEFAULT 0');
 
 ensureColumn('payroll', 'bonus', 'REAL NOT NULL DEFAULT 0');

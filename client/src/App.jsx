@@ -34,6 +34,10 @@ function RequireAuth({ children }) {
   if (user.mustChangePassword && location.pathname !== '/profile') {
     return <Navigate to="/profile" replace state={{ mustChangePassword: true }} />;
   }
+  // Resigned employees keep a one-month read-only window for payslips and documents only.
+  if (user.employmentAccess === 'alumni' && location.pathname !== '/payroll' && location.pathname !== '/profile') {
+    return <Navigate to="/payroll" replace />;
+  }
   return children;
 }
 

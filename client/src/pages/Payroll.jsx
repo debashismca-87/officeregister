@@ -162,6 +162,28 @@ function PayrollRegister() {
   const locked = Boolean(data?.locked);
   const missing = data ? Math.max(0, data.activeEmployees - data.rows.length) : 0;
 
+  // Owner decision Q1: no self-approval; HR/administrator payslips need a company owner.
+  const canManageRow = (row) => {
+    if (user.employeeId != null && row.employee_id === user.employeeId) return false;
+    if ((row.portal_role === 'admin' || row.portal_role === 'hr') && !user.isOwner) return false;
+    return true;
+  };
+  const rowManageHint = (row) =>
+    user.employeeId != null && row.employee_id === user.employeeId
+      ? 'You cannot change your own payslip'
+      : 'Company owner approval required for HR/administrator payslips';
+  const processedRows = data ? data.rows.filter((row) => row.status === 'Processed') : [];
+  const ownsProcessed = processedRows.some(
+    (row) => user.employeeId != null && row.employee_id === user.employeeId
+  );
+  const staffProcessed = processedRows.some(
+    (row) => row.portal_role === 'admin' || row.portal_role === 'hr'
+  );
+  const markPaidBlocked = ownsProcessed || (!user.isOwner && staffProcessed);
+  const markPaidHint = ownsProcessed
+    ? 'You cannot mark your own payslip as paid'
+    : 'Processed payslips for HR or administrators require a company owner';
+
   let metrics = [];
   if (data) {
     const gross =
@@ -254,7 +276,15 @@ function PayrollRegister() {
               </button>
             ) : null}
             {data && data.totals.processed > 0 && !locked ? (
-              <button type="button" className="btn btn-secondary" onClick={() => setConfirmAction('mark-paid')}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  if (!markPaidBlocked) setConfirmAction('mark-paid');
+                }}
+                disabled={markPaidBlocked}
+                title={markPaidBlocked ? markPaidHint : 'Mark all processed payslips paid'}
+              >
                 <CheckCheck size={16} aria-hidden="true" /> Mark paid ({data.totals.processed})
               </button>
             ) : null}
@@ -368,13 +398,22 @@ function PayrollRegister() {
                           <button
                             type="button"
                             className="btn btn-ghost btn-icon"
-                            onClick={() => setEditing(row)}
+                            onClick={() => {
+                              if (row.status === 'Paid' || canManageRow(row)) setEditing(row);
+                            }}
+                            disabled={row.status !== 'Paid' && !canManageRow(row)}
                             aria-label={`Open payslip for ${row.first_name} ${row.last_name}`}
-                            title={row.status === 'Paid' ? 'View payslip' : 'Edit payslip'}
+                            title={
+                              row.status === 'Paid'
+                                ? 'View payslip'
+                                : canManageRow(row)
+                                  ? 'Edit payslip'
+                                  : rowManageHint(row)
+                            }
                           >
                             <Pencil size={16} aria-hidden="true" />
                           </button>
-                          {row.status === 'Draft' && !locked ? (
+                          {row.status === 'Draft' && !locked && canManageRow(row) ? (
                             <button
                               type="button"
                               className="btn btn-ghost btn-icon btn-ghost-danger"

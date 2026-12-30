@@ -23,7 +23,9 @@ export default function Login() {
       const loggedIn = await login(email.trim(), password);
       const destination = loggedIn.mustChangePassword
         ? '/profile'
-        : location.state?.from || '/dashboard';
+        : loggedIn.employmentAccess === 'alumni'
+          ? '/payroll'
+          : location.state?.from || '/dashboard';
       navigate(destination, { replace: true });
     } catch (err) {
       setError(err.message);

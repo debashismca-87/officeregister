@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole } from '../auth.mjs';
 import { HOLIDAY_TYPES, isDateStr, str } from '../util.mjs';
@@ -62,7 +62,7 @@ router.delete('/:id', requireRole('admin', 'hr'), (req, res) => {
   res.json({ message: 'Holiday deleted.' });
 });
 
-router.post('/import', requireRole('admin', 'hr'), (req, res) => {
+router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' }), (req, res) => {
   const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
   if (rows.length === 0) return res.status(400).json({ error: 'The CSV file has no data rows.' });
   if (rows.length > 500) return res.status(400).json({ error: 'Import at most 500 holidays per file.' });

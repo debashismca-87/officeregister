@@ -300,12 +300,21 @@ export function csvToObjects(text) {
   });
 }
 
+/**
+ * Formats one CSV cell. Text cells starting with spreadsheet formula characters (= + - @ or
+ * tab/CR) are prefixed with an apostrophe so Excel/Sheets treat them as text; actual numbers
+ * (including negative numbers) stay numeric.
+ */
+export function csvCell(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
+  let s = String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 export function downloadCsv(filename, headers, rows) {
-  const escape = (value) => {
-    const s = value === null || value === undefined ? '' : String(value);
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [headers, ...rows].map((row) => row.map(escape).join(',')).join('\r\n');
+  const csv = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

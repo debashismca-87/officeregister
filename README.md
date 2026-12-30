@@ -20,7 +20,7 @@ Complete documentation lives in [`docs/`](./docs/README.md):
 | [docs/features.md](./docs/features.md) | Full user guide for Admin/HR and Employee roles, notifications, documents, payroll, onboarding, reports |
 | [docs/api-reference.md](./docs/api-reference.md) | Every REST endpoint, permissions, payloads, responses, errors, import formats, examples |
 | [docs/business-rules.md](./docs/business-rules.md) | Holidays-aware working days, leave/half-day/comp-off rules, statutory payroll formulas, onboarding rules, notifications & audit catalogues |
-| [docs/testing.md](./docs/testing.md) | 144-check integration suite, UI regression tests, CI, design check, manual QA checklist |
+| [docs/testing.md](./docs/testing.md) | 231-check integration suite, UI regression tests, CI, design check, manual QA checklist |
 | [docs/ui-design.md](./docs/ui-design.md) | Product UI conventions, tokens summary, responsive/print/accessibility, design check status |
 | [docs/troubleshooting.md](./docs/troubleshooting.md) | Common problems and fixes |
 
@@ -60,7 +60,7 @@ npm start       # serves API + built client from http://localhost:4000
 | `npm start` | Serves the built client and API from port 4000 (requires `JWT_SECRET`) |
 | `npm run seed` | Resets the database and re-seeds demo data relative to today's date |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, optional `--name`, `--password`, `--force`) |
-| `npm test` | Boots an isolated test server + database and runs 144 API integration checks |
+| `npm test` | Boots an isolated test server + database and runs 231 API integration checks |
 | `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (requires the `agent-browser` CLI; skips cleanly when it is not installed) |
 | `npm run backup` | Writes a consistent SQLite backup to `server/data/backups/` using `VACUUM INTO` |
 
@@ -111,7 +111,9 @@ The login screen has **Use** buttons that fill each demo account. New portal log
 - **Audit log** — key actions recorded with user, entity and details: employee create/update/delete/photo, department changes, attendance mark/clear/check-in/out, leave apply/review/cancel, payroll generate/edit/delete/lock/unlock/mark-paid, portal user changes, holiday changes, document upload/delete, onboarding task toggles, password changes.
 - **Documents** — per-employee document storage (offer/appointment letters, ID/address proofs, certificates, medical, other). PDF, PNG, JPG, WebP, DOC/DOCX, TXT, CSV up to 5 MB, stored inside SQLite (so backups include them); download is authenticated and employees can only download their own.
 - **Profile photos** — PNG/JPG/WebP up to ~1 MB, stored as data URLs, shown across the app (sidebar, lists, calendars, payslips). HR can edit any employee's photo; employees can edit their own.
-- **First-login password change**, login rate limiting (10 failed attempts per email/IP per 15 minutes), security headers (`nosniff`, `X-Frame-Options`, Referrer-Policy, Permissions-Policy).
+- **Security hardening:** first-login password change enforced by the API (403 until changed; new passwords ≥ 10 chars), token-versioned sessions invalidated on password change/reset, login rate limiting (10 failures per email+IP and 30 per IP per 15 minutes; optional `TRUST_PROXY` for reverse proxies), 100 KB JSON default (10 MB only on authenticated import/upload/photo routes), Content-Security-Policy allowing `data:` images, CSV formula-injection escaping, and security headers (`nosniff`, `X-Frame-Options`, Referrer-Policy, Permissions-Policy).
+- **Company owner approvals:** an admin flagged as company owner (`is_owner`) approves leave and pay changes for HR/administrators. Nobody can approve their own leave, edit/mark-paid their own payslip, or change their own salary/statutory flags; owner status can only be granted by an owner (`create-admin` and the seeded admin are owners).
+- **Resigned employees:** full access through the exit date, then a one-month read-only window for payslips and documents, then no access (no exit date = operational access ends immediately with the one-month window).
 
 ## Roles and permissions
 
@@ -214,10 +216,11 @@ All endpoints are under `/api`; everything except `POST /api/auth/login` and `GE
 |---|---|---|
 | `PORT` | `4000` | API/dev server port |
 | `JWT_SECRET` | **required** | Signs JWT session tokens. The API server refuses to start without it. `npm run dev` supplies a development-only value; `npm test` supplies its own test value. |
+| `TRUST_PROXY` | optional | Express `trust proxy` setting (hop count like `1`, `true`, or proxy IP/CIDR list). Leave unset when clients connect directly so `X-Forwarded-For` cannot be spoofed. |
 | `SEED_DEMO_DATA` | off | When `1`/`true`/`yes`, an empty database is seeded with demo accounts on startup. `npm run dev` enables it; production starts leave it unset. |
 | `DB_PATH` | `server/data/officeregister.db` | SQLite file location |
 
-For production use: set `JWT_SECRET`, run behind HTTPS, create the first admin with `npm run create-admin -- --email you@example.com --name "Your Name"` (a strong password is generated and printed if `--password` is omitted), schedule `npm run backup`, and keep `DB_PATH` + `server/data/backups` backed up. Passwords are stored as salted scrypt hashes; tokens expire after 12 hours. Login is rate limited per email/IP. Documents and photos live in the database so a single DB backup covers them.
+For production use: set `JWT_SECRET`, run behind HTTPS, create the first admin with `npm run create-admin -- --email you@example.com --name "Your Name"` (a strong password of at least 10 characters is generated and printed if `--password` is omitted; this account is also the company owner), schedule `npm run backup`, and keep `DB_PATH` + `server/data/backups` backed up. Passwords are stored as salted scrypt hashes (new passwords must be at least 10 characters); tokens expire after 12 hours and are invalidated on password change/reset. Login is rate limited per email/IP and per IP. Documents and photos live in the database so a single DB backup covers them.
 
 ## Data reset & migrations
 

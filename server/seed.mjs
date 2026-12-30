@@ -229,6 +229,8 @@ export function seedAll(db) {
     );
     const adminResult = insertUser.run('Sourav Chakraborty', 'admin@chakraborty.in', hashPassword('Admin@123'), 'admin', null);
     const adminUserId = Number(adminResult.lastInsertRowid);
+    // The demo administrator is the company owner (approves HR/admin leave and pay changes).
+    db.prepare('UPDATE users SET is_owner = 1 WHERE id = ?').run(adminUserId);
     const hrResult = insertUser.run(
       'Moumita Das',
       'hr@chakraborty.in',

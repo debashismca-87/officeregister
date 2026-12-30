@@ -107,6 +107,7 @@ export default function Users() {
                     <Badge tone={user.role === 'admin' ? 'violet' : user.role === 'hr' ? 'blue' : 'neutral'}>
                       {roleLabel(user.role)}
                     </Badge>
+                    {user.is_owner ? <Badge tone="amber">Owner</Badge> : null}
                   </td>
                   <td>
                     {user.employee_id ? (
@@ -153,6 +154,7 @@ export default function Users() {
           users={users || []}
           employees={employees}
           currentUserId={currentUser.id}
+          currentUser={currentUser}
           onClose={() => setModalOpen(false)}
           onSaved={(message) => {
             setModalOpen(false);
@@ -165,7 +167,7 @@ export default function Users() {
   );
 }
 
-function UserFormModal({ user, users, employees, currentUserId, onClose, onSaved }) {
+function UserFormModal({ user, users, employees, currentUserId, currentUser, onClose, onSaved }) {
   const isEdit = Boolean(user);
   const isSelf = isEdit && user.id === currentUserId;
 
@@ -175,7 +177,8 @@ function UserFormModal({ user, users, employees, currentUserId, onClose, onSaved
     password: '',
     role: user?.role || 'employee',
     employee_id: user?.employee_id ? String(user.employee_id) : '',
-    active: user ? Boolean(user.active) : true
+    active: user ? Boolean(user.active) : true,
+    is_owner: user ? Boolean(user.is_owner) : false
   });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -204,6 +207,9 @@ function UserFormModal({ user, users, employees, currentUserId, onClose, onSaved
         role: form.role,
         employee_id: form.employee_id ? Number(form.employee_id) : null
       };
+      if (currentUser.isOwner) {
+        payload.is_owner = form.role === 'admin' ? form.is_owner : false;
+      }
       if (form.password) payload.password = form.password;
       if (isEdit) payload.active = form.active;
 
@@ -269,7 +275,7 @@ function UserFormModal({ user, users, employees, currentUserId, onClose, onSaved
             hint={
               isEdit
                 ? 'Leave blank to keep the current password. A reset password must be changed at next sign-in.'
-                : 'At least 6 characters. The user must choose a new password at first sign-in.'
+                : 'At least 10 characters. The user must choose a new password at first sign-in.'
             }
           >
             <input
@@ -280,7 +286,7 @@ function UserFormModal({ user, users, employees, currentUserId, onClose, onSaved
               value={form.password}
               onChange={update('password')}
               required={!isEdit}
-              minLength={form.password || !isEdit ? 6 : undefined}
+              minLength={form.password || !isEdit ? 10 : undefined}
             />
           </Field>
           <Field label="Role" htmlFor="user-role">
@@ -318,6 +324,26 @@ function UserFormModal({ user, users, employees, currentUserId, onClose, onSaved
             </Field>
           </div>
         </div>
+
+        {form.role === 'admin' && currentUser.isOwner ? (
+          <label className="check-row" htmlFor="user-owner">
+            <input
+              id="user-owner"
+              type="checkbox"
+              checked={form.is_owner}
+              disabled={isSelf}
+              onChange={(event) => setForm((prev) => ({ ...prev, is_owner: event.target.checked }))}
+            />
+            <span>
+              <strong>Company owner</strong>
+              <span className="field-hint block">
+                {isSelf
+                  ? 'You cannot remove your own owner status.'
+                  : 'Company owners approve leave and pay changes for HR and administrators and can manage other owners.'}
+              </span>
+            </span>
+          </label>
+        ) : null}
 
         {isEdit ? (
           <label className="check-row" htmlFor="user-active">

@@ -38,7 +38,8 @@ router.get('/', (req, res) => {
 
   let sql = `
     SELECT l.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo,
-           d.name AS department_name, d.code AS department_code, u.name AS reviewed_by_name
+           d.name AS department_name, d.code AS department_code, u.name AS reviewed_by_name,
+           (SELECT tu.role FROM users tu WHERE tu.employee_id = l.employee_id LIMIT 1) AS employee_portal_role
     FROM leave_requests l
     JOIN employees e ON e.id = l.employee_id
     LEFT JOIN departments d ON d.id = e.department_id
@@ -213,6 +214,18 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
 
   const leave = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
   if (!leave) return res.status(404).json({ error: 'Leave request not found.' });
+
+  // No self-review for anyone; HR/admin leave requires a company owner (owner decision Q1).
+  if (req.user.employeeId != null && req.user.employeeId === leave.employee_id) {
+    return res.status(403).json({ error: 'You cannot review your own leave request.' });
+  }
+  const leaveTargetUser = db.prepare('SELECT role FROM users WHERE employee_id = ?').get(leave.employee_id);
+  if (leaveTargetUser && ['admin', 'hr'].includes(leaveTargetUser.role) && !req.user.isOwner) {
+    return res.status(403).json({
+      error: 'Leave requests for HR and administrators can only be reviewed by a company owner.'
+    });
+  }
+
   if (leave.status !== 'Pending') {
     return res.status(409).json({ error: 'This request has already been reviewed.' });
   }

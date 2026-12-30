@@ -2,7 +2,7 @@
 
 ## Automated API integration suite
 
-**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 144 · **Runtime:** a few seconds.
+**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 231 · **Runtime:** a few seconds.
 
 ### How it works
 
@@ -27,8 +27,8 @@ Your real database (`server/data/officeregister.db`) is **never touched** by the
 
 | Group | What is checked (examples) |
 |---|---|
-| Health & headers | health JSON, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
-| Auth | admin/HR/employee logins, bad password 401, seeded users don't need password change, **rate limit 429** after 10 failures (isolated email), `/auth/me` shape |
+| Health & headers | health JSON, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, Content-Security-Policy with `data:` images and frame/object blocking |
+| Auth | admin/HR/employee logins, bad password 401, seeded users don't need password change, **rate limit 429** after 10 failures (isolated email), per-IP limit across accounts, `X-Forwarded-For` ignored unless `TRUST_PROXY`, `/auth/me` shape (`isOwner`, `employmentAccess`), password change returns fresh token and invalidates old ones, admin reset invalidates sessions, forced-password-change 403 gate (only `/auth/me` + change-password allowed), password minimum 10 across change/reset/user/employee-login |
 | Holidays | seeded holidays (national days), create, duplicate 409, update, delete, CSV import (1 created / 2 errors), employee forbidden |
 | Dashboard | manager payload: 12-month headcount & payroll trends, attendance rate number, exceptions array + counts, active count; employee payload has personal data + onboarding fields |
 | Departments | list, delete blocked while employees exist (409) |
@@ -38,11 +38,17 @@ Your real database (`server/data/officeregister.db`) is **never touched** by the
 | Attendance | month list enriched with `late`/`overtime_minutes`, employee self-scope, summary late/OT fields, today, check-in/late field, double check-in 409, check-out, mark computes late + 40 min overtime, status validation |
 | Leave | seeded count and Comp Off presence, balances include Comp Off (null entitlement), holiday-aware counting (2 days for Mon–Wed spanning Republic Day), half-day on holiday rejected, half-day 0.5 days, approval marks `Half Day` attendance, Comp Off apply/cancel, approval marks working days only (skips holiday date), overlap 409, employee cannot review, cannot cancel approved, HR applies on behalf + cancels, notifications created, mark read / read all |
 | Payroll | empty current month, lock → generate 409, HR unlock 403, admin unlock, generate for all active, idempotent second run, statutory defaults (Priya: PF 1800 capped, PT 200, net 99200), Contract employee PF 0, edit breakdown + Processed (bonus/arrears/tds), bulk mark-paid, paid row lock, backwards status 409, delete paid 409, delete draft, employee payslips include breakdown, employee notified |
-| Users | list admin, HR 403, create sets must-change, deactivate, password reset sets must-change, delete, change-password clears must-change |
+| Users | list admin, HR 403, create sets must-change, deactivate, password reset sets must-change, delete, change-password clears must-change; owner flag: seeded admin is owner, login exposes `isOwner`, only owner can create/grant owner, owner cannot remove own owner status |
 | Audit | records created employee / generated payroll / approved leave / locked payroll / uploaded document; entity filter; employee 403 |
 | Secrets & startup (review 1.2, 1.3) | server refuses to start without `JWT_SECRET` (exit code + message); seed CLI still runs without the secret; forged token signed with old default secret gets 401; production bundle scan contains no demo credentials; production start on empty DB creates no known-password accounts; `create-admin` creates first admin (without secret), generated admin signs in as active admin, second admin without `--force` refused |
 | Leave input limits (review 1.4) | >366 calendar day range rejected 400; implausible year (2099) rejected 400; 2030-01-01 → 9999-12-31 rejected 400 within 4 s (does not freeze the server) |
 | Delete guards (review 1.5, 1.6) | employee with Paid payslip → delete 409 and nothing removed; Processed payslip → 409; payslip in locked month → 409; draft-only employee deletable once unlocked; mistake hire with no payroll history deletable; admin cannot delete own account via employee record (400) and can still use/sign in to the account; employee record intact |
+| Owner approvals (review 2.1, Q1) | HR cannot review own leave; HR cannot approve an administrator leave; owner can approve both; HR cannot edit own payslip; non-owner admin cannot edit HR/admin payslips; owner can edit/process; bulk mark-paid blocked for HR/non-owner when processed HR/admin rows exist, owner succeeds; HR cannot change own salary/statutory flags, owner required for HR/admin pay fields; non-pay fields still editable; owner flag governance |
+| Admin email protection (review 2.2) | HR cannot change an administrator's login email via `PUT /employees/:id` (403, email unchanged, old sign-in still works); HR can still edit non-email fields; an admin can change it and login follows; unrelated updates no longer rewrite login emails |
+| Resigned access (review 2.3, Q2) | resigned with exit date today keeps full access; exit yesterday → alumni login succeeds, payslips/own record/own documents allowed, dashboard/leave/check-in/other employee/notifications 403; exit 40 days ago → old session 401 and fresh login 403; no exit date → operational access blocked immediately with a 1-month alumni window |
+| Session invalidation (review 2.4) | password change returns fresh token, old token 401, fresh token works; admin reset 401s the existing session, old password fails, reset password works with forced change |
+| Forced password change API gate (review 2.5) | temporary-password token gets 403 on dashboard/leaves/notifications, 200 on `/auth/me`; change-password unlocks dashboard and notifications |
+| Smaller hardening (review 2.6) | `csvCell` escapes `= + - @` text prefixes and keeps negative numbers numeric/quotes safely; short passwords rejected on user create/reset/self-change/employee login; 413 for >100 KB general JSON; unauthenticated >100 KB upload 401 before parsing; authenticated >100 KB document upload 201; CSP header contents; per-IP login limit blocks valid credentials and other emails (429); spoofed X-Forwarded-For ignored |
 | Misc | unknown `/api` route returns 404 JSON |
 
 ### Adding a check
@@ -66,7 +72,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (144 API checks)
+5. `npm test` (231 API checks)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -74,7 +80,7 @@ No database service or secrets are needed: everything runs against `node:sqlite`
 
 **Location:** `tests/ui/` · **Run:** `npm run test:ui` (after `npm run build`).
 
-These drive the built client in a real browser via the `agent-browser` CLI. They are regression tests for the Phase 1 review fixes that the API suite cannot see:
+These drive the built client in a real browser via the `agent-browser` CLI (served with the production Content-Security-Policy active). They are regression tests for the review fixes that the API suite cannot see; Phase 2 owner/alumni UI restrictions are enforced at the API level (API tests) and their client guards are simple route/button conditions listed in the manual QA checklist:
 
 | Test file | Covers | Checks |
 |---|---|---|
@@ -155,6 +161,7 @@ Use `npm run seed` before a manual pass to get consistent demo data. Reseed agai
 
 - Three browser regression tests cover the Phase 1 UI fixes (paging, production login page, delete dialog) via `agent-browser`, but they are not yet run in CI — review item 5.2 will add browser tests to CI. Other UI flows remain covered by the manual checklist above.
 - The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
-- Login rate limiting is in-memory per process — restarting the server resets counters (intentional for a single-instance SME deployment).
+- Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 30/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
+- Note the per-IP login limit is exercised at the very end of the API suite (it temporarily blocks the test client's IP for logins).
 - Native date inputs in browser automation often need direct value dispatch; this affects automation tooling, not real users.
 - The design check script does not parse JSX; contrast checks cover `styles.css` only.

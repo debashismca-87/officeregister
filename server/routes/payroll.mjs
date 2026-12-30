@@ -32,6 +32,29 @@ function assertUnlocked(month, res) {
   return true;
 }
 
+function portalUserForEmployee(employeeId) {
+  return db.prepare('SELECT role FROM users WHERE employee_id = ?').get(employeeId) ?? null;
+}
+
+/**
+ * Owner decision Q1: nobody edits their own payslip, and payslips for HR/administrators can
+ * only be changed (or deleted) by a company owner.
+ */
+function canChangePayslip(req, res, employeeId, action = 'edit') {
+  if (req.user.employeeId != null && req.user.employeeId === employeeId) {
+    res.status(403).json({ error: `You cannot ${action} your own payslip.` });
+    return false;
+  }
+  const target = portalUserForEmployee(employeeId);
+  if (target && ['admin', 'hr'].includes(target.role) && !req.user.isOwner) {
+    res.status(403).json({
+      error: `Payslips for HR and administrators can only be ${action === 'delete' ? 'deleted' : 'changed'} by a company owner.`
+    });
+    return false;
+  }
+  return true;
+}
+
 export function statutoryDefaults(employee, basic, allowances = 0, bonus = 0) {
   const gross = basic + allowances + bonus;
   const pf = employee.pf_enabled
@@ -47,7 +70,8 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
   const rows = db
     .prepare(
       `SELECT p.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo,
-              d.name AS department_name, d.code AS department_code
+              d.name AS department_name, d.code AS department_code,
+              (SELECT u.role FROM users u WHERE u.employee_id = p.employee_id LIMIT 1) AS portal_role
        FROM payroll p JOIN employees e ON e.id = p.employee_id
        LEFT JOIN departments d ON d.id = e.department_id
        WHERE p.month = ? ORDER BY d.name, e.first_name, e.last_name`
@@ -193,7 +217,8 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
 
   const processed = db
     .prepare(
-      `SELECT p.id, p.employee_id, e.first_name, e.last_name
+      `SELECT p.id, p.employee_id, e.first_name, e.last_name,
+              (SELECT u.role FROM users u WHERE u.employee_id = p.employee_id LIMIT 1) AS portal_role
        FROM payroll p JOIN employees e ON e.id = p.employee_id
        WHERE p.month = ? AND p.status = 'Processed'`
     )
@@ -210,6 +235,15 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
         drafts > 0
           ? `No processed payslips to mark paid. Mark ${drafts} draft payslip${drafts === 1 ? '' : 's'} as processed first.`
           : `No payslips found for ${month}.`
+    });
+  }
+
+  if (processed.some((row) => req.user.employeeId != null && row.employee_id === req.user.employeeId)) {
+    return res.status(403).json({ error: 'You cannot mark your own payslip as paid.' });
+  }
+  if (!req.user.isOwner && processed.some((row) => row.portal_role === 'admin' || row.portal_role === 'hr')) {
+    return res.status(403).json({
+      error: 'Processed payslips for HR and administrators can only be marked paid by a company owner.'
     });
   }
 
@@ -252,6 +286,7 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
   const body = req.body ?? {};
   const row = db.prepare('SELECT * FROM payroll WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'Payslip not found.' });
+  if (!canChangePayslip(req, res, row.employee_id, 'edit')) return;
   if (!assertUnlocked(row.month, res)) return;
   if (row.status === 'Paid') {
     return res.status(409).json({ error: 'Paid payslips are locked and cannot be edited.' });
@@ -352,6 +387,7 @@ router.delete('/:id', requireRole('admin', 'hr'), (req, res) => {
   const id = Number(req.params.id);
   const row = db.prepare('SELECT * FROM payroll WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'Payslip not found.' });
+  if (!canChangePayslip(req, res, row.employee_id, 'delete')) return;
   if (!assertUnlocked(row.month, res)) return;
   if (row.status !== 'Draft') {
     return res.status(409).json({ error: 'Only draft payslips can be deleted.' });

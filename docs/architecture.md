@@ -14,13 +14,14 @@
                                 ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ Express 5 API (server/index.mjs)                                         │
-│  security headers → express.json({limit:'10mb'}) → /api/health           │
+│  security headers + CSP → selective JSON parser (100 KB default) →      │
+│  /api/health                                                              │
 │  routes: auth · departments · employees · documents · holidays ·         │
 │          attendance · leaves · payroll · dashboard · users ·             │
 │          onboarding · notifications · audit                               │
 │  static client/dist + SPA fallback (non-API GET → index.html)            │
-│  shared helpers: auth · util · calendar · leave-utils · onboarding-utils │
-│                  audit · notify                                           │
+│  shared helpers: auth · access · util · calendar · leave-utils ·         │
+│                  onboarding-utils · audit · notify                        │
 └───────────────────────────────┬──────────────────────────────────────────┘
                                 │ node:sqlite DatabaseSync (synchronous)
                                 ▼
@@ -37,7 +38,7 @@ Development uses two processes: Express (`:4000`) and Vite (`:5173`, proxying `/
 1. `require-env.mjs` runs first (imported at the top of `index.mjs`): if `JWT_SECRET` is missing or blank the process prints an explanation and exits with code 1 before the database is opened. There is no fallback secret. `scripts/dev.mjs` and the test runners pass their own values.
 2. Import `db.mjs` → open/create SQLite file, `PRAGMA foreign_keys = ON`, run schema creation + migrations.
 3. If `hasData()` is false (no users): when `SEED_DEMO_DATA` is enabled (`1`/`true`/`yes`; set by `npm run dev` and the test runners), `seedAll(db)` seeds demo data inside a transaction; otherwise nothing is seeded and the log explains how to create the first admin (`npm run create-admin`).
-4. Create Express app, disable `x-powered-by`, install security headers middleware, JSON body parser (10 MB limit).
+4. Create Express app, disable `x-powered-by`, apply `TRUST_PROXY` (only when configured), install security headers middleware (including Content-Security-Policy), and the selective JSON parser: general requests capped at 100 KB; the import/document-upload/photo routes skip the global parser and parse `10mb` bodies at route level after `authRequired`/`requireRole`.
 5. `GET /api/health` (checks DB with `SELECT 1`).
 6. Mount routers in order: `/api/auth`, `/api/departments`, `/api/employees`, `/api/holidays`, `/api/attendance`, `/api/leaves`, `/api/payroll`, `/api/dashboard`, `/api/users`, `/api/onboarding`, `/api/notifications`, `/api/audit`, then `documents` at `/api` (handles `/employees/:id/documents` and `/documents/:id/download`).
 7. `/api` 404 JSON fallback.
@@ -47,12 +48,15 @@ Development uses two processes: Express (`:4000`) and Vite (`:5173`, proxying `/
 
 ## Request lifecycle
 
-1. **Transport** — Express middleware adds headers and parses JSON.
-2. **Authentication** (`server/auth.mjs` → `authRequired`) — reads `Authorization: Bearer <token>`, verifies the JWT with `JWT_SECRET`, then **reloads the user row from SQLite** (`id, name, email, role, employee_id, active, must_change_password`).
+1. **Transport** — Express middleware adds headers (security + CSP) and parses JSON with the 100 KB default parser (large-body routes skip it and parse later, after authentication).
+2. **Authentication** (`server/auth.mjs` → `authRequired`) — reads `Authorization: Bearer <token>`, verifies the JWT with `JWT_SECRET`, then **reloads the user row from SQLite** (`id, name, email, role, employee_id, active, must_change_password, is_owner, token_version`).
    - Missing/invalid/expired token → `401`.
    - User deleted or `active = 0` → `401` ("session is no longer valid").
-   - `req.user` = `{ id, name, email, role, employeeId, mustChangePassword }`.
-3. **Authorization** — `requireRole('admin', 'hr')` on management endpoints; self-service endpoints check `req.user.employeeId` scoping (employees can only read own profile, attendance, leave, payslips, progress, documents).
+   - JWT `tv` claim must equal the row's `token_version`; password change/reset bumps the version → older tokens get `401`.
+   - `req.user.employmentAccess` / `accessEndsAt` come from `server/access.mjs` (`getEmploymentAccess`): active employees (and resigned employees up to and including their exit date) are `active`; after the exit date (or immediately when no exit date is set) they are `alumni`, limited by `alumniRequestAllowed` to `GET /auth/me`, `POST /auth/change-password`, `GET /payroll/mine`, own `GET /employees/:id`, own documents list/download — anything else → `403`; after the one-month window state is `ended` → `401` (and login refuses with `403`).
+   - If `mustChangePassword` is true, every endpoint except `GET /auth/me` and `POST /auth/change-password` → `403`.
+   - `req.user` = `{ id, name, email, role, employeeId, mustChangePassword, isOwner, employmentAccess, accessEndsAt }`.
+3. **Authorization** — `requireRole('admin', 'hr')` on management endpoints; self-service endpoints check `req.user.employeeId` scoping (employees can only read own profile, attendance, leave, payslips, progress, documents). Owner decision Q1 adds: no self-review/self-payslip/self-pay edits; leave review and pay changes (payslip edit/delete, bulk mark-paid, salary/statutory flags) for HR/administrator employees require `req.user.isOwner`; only owners can grant/revoke `is_owner`.
 4. **Validation** — each handler validates types/ranges/dates with helpers from `server/util.mjs` (`isDateStr`, `isMonthStr`, `isTimeStr`, `isValidEmail`, `str`, `toNumber`, enum arrays) and returns `400 { error }` or `409 { error }` for conflicts (duplicates, overlaps, locked state, status conflicts).
 5. **Data access** — synchronous `db.prepare(sql).get/all/run(...)`; multi-statement writes (create employee + login + onboarding, leave review + attendance marking, payroll generate/mark-paid, imports) use `BEGIN`/`COMMIT`/`ROLLBACK`.
 6. **Side effects** — `logAudit(req, action, entityType, entityId, details)` and `notifyUsers(userIds, {...})` write audit rows and in-app notifications in the same connection.
@@ -70,7 +74,8 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 | `server/db.mjs` | Opens `node:sqlite` DB, creates tables, migrations (`ensureColumn`, `leave_requests` rebuild), `hasData()`, `nextEmployeeCode()` |
 | `server/util.mjs` | Constants (leave types/entitlements, statuses, roles, document categories, holiday types, `LATE_AFTER='09:45'`, `OVERTIME_AFTER='18:30'`, `MAX_LEAVE_RANGE_DAYS=366`, `LEAVE_YEAR_WINDOW=2`), date/number helpers, `isLateTime`, `overtimeMinutes`, `calendarDaysInclusive`, `enrichAttendanceRecord` |
 | `server/calendar.mjs` | Holiday-aware workday helpers: `getHolidayMap`, `getHolidaySet`, `isHoliday`, `isWorkingDay`, `workingDaysInRange`, `countWorkdaysWithHolidays` |
-| `server/auth.mjs` | scrypt hash/verify, JWT sign/verify, `authRequired`, `requireRole`, `publicUser` |
+| `server/auth.mjs` | scrypt hash/verify, JWT sign/verify (`tv` token version), `authRequired` (active, token version, employment access, forced-password gate, alumni allowlist), `requireRole`, `publicUser` |
+| `server/access.mjs` | `getEmploymentAccess(employeeId)` (active / alumni / ended with exit-date + 1-month window), `addMonthsClamped`, `alumniRequestAllowed(req, employeeId)` read-only allowlist |
 | `server/leave-utils.mjs` | `getLeaveBalances(employeeId, year)` — approved used, pending held, remaining/available per type |
 | `server/onboarding-utils.mjs` | `ONBOARDING_TEMPLATE` (10 tasks), `createOnboardingForEmployee`, `recomputeOnboardingStatus`, `getOnboardingWithTasks` |
 | `server/audit.mjs` | `logAudit` insert into `audit_log` |
@@ -84,16 +89,16 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 
 | Module | Prefix | Notes |
 |---|---|---|
-| `auth.mjs` | `/api/auth` | Login (rate limited), me, change password |
+| `auth.mjs` | `/api/auth` | Login (rate limited per email+IP and per IP), me, change password (≥ 10, bumps token version, returns fresh token) |
 | `departments.mjs` | `/api/departments` | CRUD with headcount; delete blocked if employees reference it |
 | `employees.mjs` | `/api/employees` | List (filter/sort/page), import CSV, get (self or manager), create/update (new fields, optional login, onboarding), photo, delete (admin, cascading) |
 | `documents.mjs` | `/api` | Employee documents list/upload/download/delete (mounted at `/api`) |
 | `holidays.mjs` | `/api/holidays` | CRUD + CSV import |
 | `attendance.mjs` | `/api/attendance` | Month records (enriched), summary (counts, late, OT), today, check-in/out, mark, delete |
-| `leaves.mjs` | `/api/leaves` | List (scoped), balances, apply (self/on-behalf, half-day, comp-off), review (approval side effects), cancel |
-| `payroll.mjs` | `/api/payroll` | Monthly register + totals + lock, mine, generate (statutory defaults), lock/unlock, mark-paid, patch payslip, delete draft |
+| `leaves.mjs` | `/api/leaves` | List (scoped, includes target `employee_portal_role`), balances, apply (self/on-behalf, half-day, comp-off), review (no self-review; HR/admin target requires company owner), cancel |
+| `payroll.mjs` | `/api/payroll` | Monthly register (rows include `portal_role`) + totals + lock, mine, generate (statutory defaults), lock/unlock, mark-paid (own/HR/admin rules), patch payslip, delete draft (self/owner guards) |
 | `dashboard.mjs` | `/api/dashboard` | Manager payload (overview, trends, exceptions, queues) or employee payload (today, balances, onboarding, payslips) |
-| `users.mjs` | `/api/users` | Admin-only portal account CRUD, temporary-password flag |
+| `users.mjs` | `/api/users` | Admin-only portal account CRUD, temporary-password flag, company owner flag (`is_owner`) governance |
 | `onboarding.mjs` | `/api/onboarding` | Workspace list, mine, by employee, task toggle (permissioned), target/notes |
 | `notifications.mjs` | `/api/notifications` | Own list + unread count, mark read, read-all |
 | `audit.mjs` | `/api/audit` | Admin/HR activity log with limit + entityType filter |
@@ -123,9 +128,9 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 
 **Guards**
 
-- `RequireAuth` — shows boot spinner while `/auth/me` is loading; redirects to `/login` (preserving intended path/query in `location.state.from`) when unauthenticated; if `user.mustChangePassword` and the path is not `/profile`, redirects to `/profile` with a state flag.
+- `RequireAuth` — shows boot spinner while `/auth/me` is loading; redirects to `/login` (preserving intended path/query in `location.state.from`) when unauthenticated; if `user.mustChangePassword` and the path is not `/profile`, redirects to `/profile` with a state flag; if `user.employmentAccess === 'alumni'` and the path is not `/payroll` or `/profile`, redirects to `/payroll` (the API enforces the same restrictions server-side).
 - `RoleGate roles={[...]}` — redirects unauthorized roles to `/dashboard`.
-- Layout hides admin-only nav items and shows the employee-specific 5-item nav for employees.
+- Layout hides admin-only nav items and shows the employee-specific 5-item nav for employees; alumni get a 2-item nav (Payslips, Profile) and the notification bell is hidden. The bell's background `load()` catches errors silently (including the forced-password-change 403).
 
 ### Providers and shared modules
 
@@ -136,7 +141,7 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 | `auth.jsx` | `AuthProvider` / `useAuth`: `user`, `employee`, `loading`, `login`, `logout`, `refresh`; listens for `ce:unauthorized` |
 | `api.js` | `api(path, {method, body})` JSON wrapper (token, JSON parse, 401 handling, ApiError), `apiDownload(path)` (authenticated binary download + filename parsing), `saveBlob` |
 | `toast.jsx` | `ToastProvider` / `useToast` with `success`, `error`, `info` (auto-dismiss 4.5s, max 4 stacked) |
-| `format.js` | Indian currency/date formatting, month/relative timestamps, workday counting (weekends + holiday set), late/overtime helpers, elapsed timer helpers, CSV parser (`parseCsv`, `csvToObjects`), `downloadCsv`, file size, tone map |
+| `format.js` | Indian currency/date formatting, month/relative timestamps, workday counting (weekends + holiday set), late/overtime helpers, elapsed timer helpers, CSV parser (`parseCsv`, `csvToObjects`), `csvCell` (formula-injection escaping, numeric preservation), `downloadCsv`, file size, tone map |
 | `ui.jsx` | `PageHeader`, `Badge`/`StatusBadge`, `Avatar` (initials, department color, or photo), `Field`, `Modal` (native `<dialog>` with `showModal`, Escape/backdrop close, `aria-labelledby`), `ConfirmDialog`, `LoadingBlock`, `ErrorBlock`, `EmptyState`, `Alert`, `SkeletonTable` |
 | `components/Layout.jsx` | Sidebar + mobile drawer bar, role-based nav, user block with photo, sign-out, `NotificationBell`, `CommandPalette` |
 | `components/NotificationBell.jsx` | Bell button + unread badge, polls `/notifications` every 60s and on window focus, modal panel, mark one/all read, navigates on click |
@@ -188,15 +193,17 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 
 ## Security model
 
-- **Passwords:** scrypt with a random 16-byte salt per password, 64-byte derived key, stored as `salt:hash`, compared with `timingSafeEqual`. No plaintext anywhere; minimum length 6 enforced.
-- **Sessions:** JWT HS256 (`jsonwebtoken`), payload `{sub, role, employeeId}`, 12-hour expiry, signed with `JWT_SECRET`. **`JWT_SECRET` is mandatory at startup** — `server/require-env.mjs` exits the process when it is missing, and `server/auth.mjs` reads it lazily (throwing if absent) so seed/admin scripts that only need password hashing still work. Tokens signed with any other secret (including the old development fallback) verify fails → 401. Role/active status are re-read from SQLite on every request, so deactivation/deletion/role change takes effect immediately even before token expiry.
-- **Demo credentials and demo seeding:** demo accounts exist only in seeded data (dev/seed). The login page renders the demo-account panel only in development builds (`import.meta.env.DEV`), and the production bundle contains no demo credentials. An empty database is seeded only when `SEED_DEMO_DATA` is explicitly enabled; production starts create no known-password accounts and use `npm run create-admin` to bootstrap an administrator (refuses an existing email or a second admin without `--force`).
-- **First-login password change:** `users.must_change_password` set when a user is created or their password is reset by an admin; enforced by the SPA guard (redirect to Profile) and cleared by `POST /api/auth/change-password`.
-- **Rate limiting:** `POST /api/auth/login` tracks failed attempts per `ip|email` in memory; after 10 failures within 15 minutes → `429`. Successful login clears the key. Counter resets on server restart.
-- **Role checks:** every management endpoint uses `requireRole('admin','hr')` or `requireRole('admin')`; employee self-service endpoints verify `req.user.employeeId` and row ownership. Self-protection: an admin cannot deactivate, demote or delete their own account.
-- **Input validation & parameterized SQL:** all SQL uses `?` placeholders; sort keys are whitelisted in `employees.mjs`; mime/extension whitelists for uploads; dates/times validated with strict regex/round-trip checks; JSON body capped at 10 MB.
-- **Output headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), microphone=(), camera=()`; `x-powered-by` disabled. No CORS is enabled (same-origin via dev proxy / production single origin).
-- **XSS:** React escapes all rendered data; no `dangerouslySetInnerHTML`; image data URLs are restricted to image MIME prefixes for photos and served with their declared MIME for documents.
+- **Passwords:** scrypt with a random 16-byte salt per password, 64-byte derived key, stored as `salt:hash`, compared with `timingSafeEqual`. No plaintext anywhere; **new passwords must be at least 10 characters** (change-password, admin reset, user creation, employee portal login, `create-admin`).
+- **Sessions:** JWT HS256 (`jsonwebtoken`), payload `{sub, role, employeeId, tv}`, 12-hour expiry, signed with `JWT_SECRET`. **`JWT_SECRET` is mandatory at startup** — `server/require-env.mjs` exits the process when it is missing, and `server/auth.mjs` reads it lazily (throwing if absent) so seed/admin scripts that only need password hashing still work. Tokens signed with any other secret (including the old development fallback) fail verification → 401. `tv` must match `users.token_version`; password change and admin reset bump the version, so **all older sessions are invalidated** (401); change-password returns a fresh token for the current session. Role/active/owner/employment access are re-read from SQLite on every request, so deactivation/deletion/role change takes effect immediately even before token expiry.
+- **Demo credentials and demo seeding:** demo accounts exist only in seeded data (dev/seed). The login page renders the demo-account panel only in development builds (`import.meta.env.DEV`), and the production bundle contains no demo credentials. An empty database is seeded only when `SEED_DEMO_DATA` is explicitly enabled; production starts create no known-password accounts and use `npm run create-admin` to bootstrap an administrator (refuses an existing email or a second admin without `--force`; the bootstrap account is a company owner).
+- **First-login password change:** `users.must_change_password` set when a user is created or their password is reset by an admin. Enforced **by the API** (`authRequired` returns 403 for everything except `GET /auth/me` and `POST /auth/change-password`) as well as by the SPA guard (redirect to Profile); cleared by `POST /api/auth/change-password`.
+- **Resigned employees:** `server/access.mjs` computes access from employee status/exit date. Full access through the exit date (inclusive); then a one-month read-only window (exit date + 1 calendar month; if no exit date is set, operational access ends immediately and the window starts today) allowed only for own payslips, own employee record, own documents/downloads, `/auth/me` and password change; afterward sessions get 401 and login is refused 403.
+- **Company owner approvals:** `users.is_owner` (admin only) marks a company owner. No self-review of leave, no editing/deleting/mark-paid of own payslip, no changing own salary/statutory flags; HR/administrator leave and pay changes require a company owner. Only an owner can change `is_owner`, and an owner cannot remove their own owner status.
+- **Rate limiting:** `POST /api/auth/login` tracks failed attempts per `ip|email` (10 per 15 min → 429) and per IP across all accounts (30 per 15 min → 429) in memory. Successful login clears the email+IP key. `TRUST_PROXY` sets Express `trust proxy` (hop count, `true`, or proxy IP/CIDR list) only when behind a reverse proxy; otherwise `X-Forwarded-For` is ignored. Counter resets on server restart.
+- **Role checks:** every management endpoint uses `requireRole('admin','hr')` or `requireRole('admin')`; employee self-service endpoints verify `req.user.employeeId` and row ownership. Self-protection: an admin cannot deactivate, demote or delete their own account, and an owner cannot remove their own owner status.
+- **Input validation & parameterized SQL:** all SQL uses `?` placeholders; sort keys are whitelisted in `employees.mjs`; mime/extension whitelists for uploads; dates/times validated with strict regex/round-trip checks; general JSON bodies capped at **100 KB**; large bodies (10 MB) are accepted only by the authenticated import, document upload and profile photo routes, which parse their own bodies after authentication.
+- **Output headers:** Content-Security-Policy (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), microphone=(), camera=()`; `x-powered-by` disabled. No CORS is enabled (same-origin via dev proxy / production single origin).
+- **XSS & CSV injection:** React escapes all rendered data; no `dangerouslySetInnerHTML`; image data URLs are restricted to image MIME prefixes for photos and served with their declared MIME for documents. CSV exports prefix text cells starting with `=`, `+`, `-`, `@` (and tab/CR) with `'` via `csvCell`, while numeric values (including negatives) stay numeric.
 - **Audit trail:** sensitive mutations are recorded in `audit_log` with actor, action, entity and details (see [Business rules → Audit catalogue](./business-rules.md#audit-log-catalogue)).
 
 ## Performance and scale notes
@@ -205,7 +212,7 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 - The employees list is filtered in SQL and then sorted/paginated in memory (fine for thousands of rows); switch to SQL `LIMIT/OFFSET` with the whitelisted ORDER BY if the directory grows substantially.
 - Dashboard computes 12-month headcount trend with one query per month (12 cheap `COUNT(*)` queries) and payroll trend with one grouped query.
 - Document/photo storage lives in SQLite (single-file backup benefit); keep uploads ≤ 5 MB and archive/trim the audit table if it grows very large.
-- Rate-limit counters are per-process memory: with multiple API instances use a shared store (Redis) instead.
+- Rate-limit counters are per-process memory: with multiple API instances use a shared store (Redis) instead. `TRUST_PROXY` must match the actual proxy topology (hop count or proxy IP/CIDR) so IP-based limits key on the real client address.
 - All client pages fetch their data on mount with abort guards; the notification bell polls once a minute and on focus.
 
 ## Extension points

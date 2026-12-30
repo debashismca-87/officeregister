@@ -52,22 +52,24 @@ JWT tokens last 12 hours. Changing `JWT_SECRET` invalidates all tokens. If a use
 - The demo accounts panel on the login screen is shown only in development builds — a production bundle contains no demo credentials.
 - On a fresh production database, create the first admin once: `npm run create-admin -- --email you@example.com --name "Your Name"` (prints a generated password once) or pass `--password` / `ADMIN_EMAIL`, `ADMIN_NAME`, `ADMIN_PASSWORD`. The script refuses a second admin without `--force`.
 
-### "Too many failed sign-in attempts. Wait a few minutes and try again." (HTTP 429)
+### "Too many failed sign-in attempts…" (HTTP 429)
 
-The login endpoint allows **10 failed attempts per email + IP per 15 minutes** (in-memory). Wait 15 minutes, fix the password, or restart the API process (the counter is in memory) — for test/demo environments that is acceptable.
+The login endpoint allows **10 failed attempts per email + IP** and **30 failed attempts per IP across all accounts**, per 15 minutes (in-memory). Wait 15 minutes, fix the password, or restart the API process (the counter is in memory) — for test/demo environments that is acceptable. If you run behind a reverse proxy set `TRUST_PROXY` (hop count or proxy IP/CIDR) so the real client IP is used; when unset, `X-Forwarded-For` is ignored to prevent spoofing.
 
-### First sign-in lands on Profile and other pages redirect there
+### First sign-in lands on Profile and other pages redirect there / API returns 403
 
-By design: accounts created by an admin/HR (or whose password was reset) have `must_change_password = 1`. The user must set a new password on **Profile** once. After saving, the flag clears and normal navigation resumes.
+By design: accounts created by an admin/HR (or whose password was reset) have `must_change_password = 1`. The user must set a new password (≥ 10 characters) on **Profile** once. The API returns **403 for every endpoint except `GET /auth/me` and `POST /auth/change-password`** until then (the notification bell ignores that 403 quietly), and the SPA redirects to Profile. After saving, the flag clears, the session receives a fresh token, and normal navigation resumes.
 
 ### A user cannot see pages after login ("dashboard" only) or gets 403 on API calls
 
 - Role restrictions are enforced both in the UI (`RoleGate`) and the API (`requireRole`). Admin-only: Portal users, payroll unlock, deleting employees/departments. Admin/HR-only: Employees, Onboarding, Departments, Holidays management, Reports/Activity.
 - Employee accounts that are not linked to an employee profile cannot use attendance/leave self-service; link them under **Portal users → Edit → Linked employee**.
+- **Company owner rules:** reviewing your own leave, editing/deleting/marking paid your own payslip, or changing your own salary/statutory flags returns 403. Leave requests and payslip/pay changes for HR or administrator employees require a company owner (`is_owner`; seeded admin and `create-admin` accounts are owners). Only an owner can grant/remove owner status.
+- **Resigned employees (alumni):** after the exit date (or immediately when no exit date is set) only `GET /auth/me`, password change, `GET /payroll/mine`, own employee record and own documents/downloads work for one calendar month; everything else returns 403 and the client routes to Payslips/Profile. After the window ends, old sessions get 401 and login is refused 403.
 
 ### Password reset seems to log the user out / asks for a new password again
 
-Setting a new password on a portal user sets `must_change_password = 1`. The user must sign in with the new password and change it once on Profile.
+Setting a new password on a portal user sets `must_change_password = 1` and increments `token_version`, so all existing sessions are signed out (401). The user must sign in with the new password (≥ 10 characters) and change it once on Profile. Changing your own password keeps the current tab signed in via the fresh token returned by the API.
 
 ## Data and database
 
@@ -99,6 +101,7 @@ Common reasons:
 - Maximum size: **5 MB** per document.
 - Profile photos: PNG/JPEG/WebP, **1 MB** max (stored as data URLs; max ~1.5 MB data-URL length server-side).
 - Error messages are shown inside the upload modal (e.g., "Documents must be 5 MB or smaller.").
+- `413 Request body is too large.` — general API requests are capped at **100 KB**; document upload, profile photo and the two CSV import routes allow up to **10 MB** and only after authentication. Large uploads sent without a valid token get 401 before the body is parsed.
 
 ### Payroll actions return 409
 
@@ -107,6 +110,7 @@ Common reasons:
 - `Payslip status cannot move backwards.` — workflow is Draft → Processed → Paid only.
 - `Only draft payslips can be deleted.` — mark-paid or processing happened first.
 - `Generate` while locked is blocked; unlock first.
+- **403** — you cannot edit/delete your own payslip, or you are editing/processing/marking paid a payslip belonging to an HR or administrator employee and you are not a company owner. The buttons are disabled with an explanatory tooltip in the UI; the API enforces the same rule (including bulk mark-paid, where nothing is updated on refusal).
 
 ### Attendance check-in/check-out rejected
 
@@ -114,7 +118,7 @@ Common reasons:
 - `Check in before checking out.` — no check-in record for today.
 - `You are on approved leave today.` — check-in is blocked while an approved leave covers today; the attendance record is already marked for you by the approval.
 - `Your portal account is not linked to an employee profile.` — link the user to an employee under Portal users.
-- `Your employee record is marked as resigned.` — resigned employees cannot check in.
+- `Your employee record is marked as resigned.` — resigned employees cannot check in. (A resigned employee after their exit date is also limited to payslips/documents — see the company owner/resigned access section above.)
 
 ### Leave request rejected
 
@@ -125,6 +129,7 @@ Common reasons:
 - `... already has a pending or approved leave request overlapping these dates.` — cancel or wait for the existing request.
 - `Not enough <type> leave. N day(s) available, M requested.` — available = entitlement − approved − pending for that year (Casual 12, Sick 10, Earned 15; Comp Off/Unpaid uncapped).
 - `This request has already been reviewed.` / `Only pending requests can be cancelled.`
+- **403** — you cannot review your own leave request, or the request belongs to an HR/administrator employee and you are not a company owner. The review button is replaced by a hint in the UI for those rows.
 
 ### Employee delete says 403 or 409 / department delete says 409
 

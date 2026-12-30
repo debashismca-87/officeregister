@@ -37,6 +37,11 @@ Base URL: `http://localhost:4000/api` (in Vite dev, `/api` is proxied from port 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | GET | `/health` | Public | `{ok, service}` + DB ping; 503 when the database cannot be read |
+| GET | `/auth/options` | Public | `{ email }`: whether email is set up |
+| POST | `/auth/forgot-password` | Public | `{ email }`. Same answer whether or not the account exists; 503 without email; 429 above 20 per address in 15 minutes |
+| POST | `/auth/reset-password` | Public | `{ token, password }`. 400 when the link is used or expired |
+| GET | `/email` | Owner | Status: `enabled`, `provider`, `from`, `problem`, `waiting`, `lastSentAt`, `lastError` |
+| POST | `/email/test` | Owner | Sends a test email to the caller; 502 with the reason on failure |
 | POST | `/auth/login` | Public | Sign in, returns token + user |
 | GET | `/auth/me` | Any (also allowed while must-change or alumni) | Current user + linked employee summary; user includes `isOwner`, `employmentAccess`, `accessEndsAt` |
 | POST | `/auth/change-password` | Any (also allowed while must-change or alumni) | Change own password (≥ 10; clears must-change flag, increments token version, returns fresh `token`) |
@@ -203,7 +208,7 @@ Validation rules:
 - `email` unique across employees (case-insensitive) → 409.
 - `exit_date` is refused (400) unless status is `Resigned`, or when it is before `joining_date`.
 - `status: "Resigned"` requires a valid `exit_date` → otherwise 400 `"An exit date is required when marking an employee as Resigned."`.
-- When `create_login`: `login_password` ≥ 10 chars; `login_role` ∈ employee/hr/admin; **only a company owner may grant `hr` or `admin`** (403 otherwise); the email must not already exist on a portal user. The created account gets `must_change_password = 1`.
+- When `create_login`: `login_password` ≥ 10 chars, or left out when email is set up (the response then has `invited: true`); `login_role` ∈ employee/hr/admin; **only a company owner may grant `hr` or `admin`** (403 otherwise); the email must not already exist on a portal user. The created account gets `must_change_password = 1`.
 - Employee code is generated as `EMP-####` (next number after the current max).
 - Side effects: creates onboarding checklist (10 tasks), audit "created employee", notifies managers.
 

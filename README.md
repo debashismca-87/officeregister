@@ -16,14 +16,15 @@ Complete documentation lives in [`docs/`](./docs/README.md):
 | [docs/README.md](./docs/README.md) | Documentation index, at-a-glance facts, repository layout |
 | [docs/getting-started.md](./docs/getting-started.md) | Prerequisites, install, dev/prod run, demo accounts, scripts, env vars, seeding, backups, upgrades |
 | [docs/architecture.md](./docs/architecture.md) | System overview, request lifecycle, server/client structure, security model, flows, extension points |
-| [docs/database.md](./docs/database.md) | All 14 tables and columns, relationships, migrations, seeding, backup/restore, debugging queries |
+| [docs/database.md](./docs/database.md) | All 15 tables and columns, relationships, migrations, seeding, backup/restore, debugging queries |
 | [docs/features.md](./docs/features.md) | Full user guide for Admin/HR and Employee roles, notifications, documents, payroll, onboarding, reports |
 | [docs/api-reference.md](./docs/api-reference.md) | Every REST endpoint, permissions, payloads, responses, errors, import formats, examples |
 | [docs/business-rules.md](./docs/business-rules.md) | Holidays-aware working days, leave/half-day/comp-off rules, statutory payroll formulas, onboarding rules, notifications & audit catalogues |
 | [docs/deploy-coolify.md](./docs/deploy-coolify.md) | Put the portal on a self-hosted Coolify server |
+| [docs/email.md](./docs/email.md) | Email through Resend or SMTP: notifications, invitations, password links |
 | [docs/deploy.md](./docs/deploy.md) | Put the portal on a cloud server: HTTPS, automatic start, backups, updates |
 | [docs/accounting-rules.md](./docs/accounting-rules.md) | PF, ESI and professional tax: rules, sources, and what to confirm before filing |
-| [docs/testing.md](./docs/testing.md) | 488-check API suite, UI regression tests, CI, design check, manual QA checklist |
+| [docs/testing.md](./docs/testing.md) | 523-check API suite, UI regression tests, CI, design check, manual QA checklist |
 | [docs/ui-design.md](./docs/ui-design.md) | Product UI conventions, tokens summary, responsive/print/accessibility, design check status |
 | [docs/troubleshooting.md](./docs/troubleshooting.md) | Common problems and fixes |
 
@@ -63,8 +64,8 @@ npm start       # serves API + built client from http://localhost:4000
 | `npm start` | Serves the built client and API from port 4000 (requires `JWT_SECRET`) |
 | `npm run seed` | Seeds demo data into an empty database. If the database has data it refuses; `npm run seed -- --force` backs it up, then replaces everything |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, optional `--name`, `--password`, `--force`) |
-| `npm test` | Boots an isolated test server + database and runs 488 API checks (55 statutory, 295 integration, 31 regression, 52 owner decisions, 55 production) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (55 checks, 8 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
+| `npm test` | Boots an isolated test server + database and runs 523 API checks (55 statutory, 295 integration, 31 regression, 52 owner decisions, 55 production, 35 email) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (61 checks, 9 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
 | `npm run backup` | Writes a consistent SQLite backup to `server/data/backups/` using `VACUUM INTO` |
 | `npm run restore -- <file>` | Checks a backup, saves the current database, then replaces it. Stop the portal first |
 

@@ -76,8 +76,8 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `npm start` | Serves the built client and API from :4000 (requires `JWT_SECRET`) |
 | `npm run seed` | Seeds demo data into an empty database; needs `-- --force` when data exists, and then backs up before **replacing everything** |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, `--name`, `--password`, `--force`, or `ADMIN_*` env vars) |
-| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 52 owner-decision checks on :4995 and 55 production checks on :4994 (after 55 statutory-amount checks) (derived from the current date; see Testing → date simulations) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (55 checks, 8 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
+| `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 52 owner-decision checks on :4995 and 55 production checks on :4994 and 35 email checks on :4993 (after 55 statutory-amount checks) (derived from the current date; see Testing → date simulations) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (61 checks, 9 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
 | `npm run backup` | Writes a consistent copy of the database to `server/data/backups/officeregister-<timestamp>.db` via `VACUUM INTO` |
 | `npm run restore -- <file>` | Checks the backup, saves the current database, then replaces it |
 
@@ -94,6 +94,7 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `BACKUP_COPY_DIR` | unset | A second folder for the daily backup, on another disk or a synced folder. It must already exist |
 | `BACKUP_KEEP` | `30` | How many automatic backups to keep in each place |
 | `AUTO_BACKUP` | on | `off` stops the automatic backups. The tests use it |
+| `MAIL_FROM`, `APP_URL`, `RESEND_API_KEY`, `SMTP_*` | unset | Email. See [Email](./email.md) |
 
 `npm start`, `backup`, `restore`, `seed` and `create-admin` also read these from a `.env` file. Copy `.env.example` to `.env` to start. A variable set in the shell wins over the file.
 

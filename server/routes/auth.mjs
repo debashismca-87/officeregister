@@ -10,6 +10,8 @@ import {
 } from '../auth.mjs';
 import { logAudit } from '../audit.mjs';
 import { getEmploymentAccess } from '../access.mjs';
+import { mailEnabled } from '../mail.mjs';
+import { cancelLinks, sendPasswordChanged, sendPasswordReset, userForLink } from '../password-links.mjs';
 import { str } from '../util.mjs';
 
 const router = Router();
@@ -19,6 +21,9 @@ const LOGIN_MAX_FAILURES = 10;
 const LOGIN_IP_MAX_FAILURES = 100;
 const loginAttempts = new Map();
 const ipAttempts = new Map();
+const RESET_MAX_PER_EMAIL = 3;
+const RESET_MAX_PER_IP = 20;
+const resetAttempts = new Map();
 
 function clientIp(req) {
   return req.ip || req.socket?.remoteAddress || 'unknown';
@@ -36,14 +41,10 @@ function bumpAttempts(map, key, now) {
 }
 
 function pruneAttempts(now) {
-  if (loginAttempts.size >= 500) {
-    for (const [key, value] of loginAttempts) {
-      if (value.resetAt <= now) loginAttempts.delete(key);
-    }
-  }
-  if (ipAttempts.size >= 500) {
-    for (const [key, value] of ipAttempts) {
-      if (value.resetAt <= now) ipAttempts.delete(key);
+  for (const map of [loginAttempts, ipAttempts, resetAttempts]) {
+    if (map.size < 500) continue;
+    for (const [key, value] of map) {
+      if (value.resetAt <= now) map.delete(key);
     }
   }
 }
@@ -104,6 +105,59 @@ router.post('/login', (req, res) => {
   });
 });
 
+/** What the sign-in page needs to know before anyone signs in. */
+router.get('/options', (req, res) => {
+  res.json({ email: mailEnabled });
+});
+
+router.post('/forgot-password', (req, res) => {
+  if (!mailEnabled) {
+    return res.status(503).json({ error: 'The portal cannot send email. Ask your administrator to reset your password.' });
+  }
+  const email = str(req.body?.email).toLowerCase();
+  if (!email) return res.status(400).json({ error: 'Enter your work email.' });
+
+  const now = Date.now();
+  pruneAttempts(now);
+  const count = (key) => {
+    const entry = bumpAttempts(resetAttempts, key, now);
+    resetAttempts.set(key, entry);
+    return entry.count;
+  };
+  if (count(`ip|${clientIp(req)}`) > RESET_MAX_PER_IP) {
+    return res.status(429).json({ error: 'Too many requests from this network. Wait a few minutes and try again.' });
+  }
+  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ? AND active = 1').get(email);
+  if (
+    count(`email|${email}`) <= RESET_MAX_PER_EMAIL &&
+    user &&
+    getEmploymentAccess(user.employee_id).state !== 'ended'
+  ) {
+    sendPasswordReset(user);
+  }
+  // The same answer either way, so nobody can find out who has an account.
+  res.json({ message: 'If that email has a portal account, a link is on its way. It works for one hour.' });
+});
+
+router.post('/reset-password', (req, res) => {
+  const body = req.body ?? {};
+  const password = typeof body.password === 'string' ? body.password : '';
+  const user = userForLink(str(body.token));
+  if (!user) {
+    return res.status(400).json({ error: 'This link has expired or was already used. Ask for a new one.' });
+  }
+  if (password.length < 10) return res.status(400).json({ error: 'Password must be at least 10 characters.' });
+
+  db.prepare(
+    'UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?'
+  ).run(hashPassword(password), user.id);
+  cancelLinks(user.id);
+  loginAttempts.delete(attemptKey(req, user.email.toLowerCase()));
+  logAudit({ user }, 'set password by email link', 'User', user.id, 'Password updated');
+  sendPasswordChanged(user);
+  res.json({ message: 'Password saved. Sign in with it now.' });
+});
+
 router.get('/me', authRequired, (req, res) => {
   let employee = null;
   if (req.user.employeeId) {
@@ -142,7 +196,9 @@ router.post('/change-password', authRequired, (req, res) => {
     'UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?'
   ).run(hashPassword(newPassword), req.user.id);
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  cancelLinks(req.user.id);
   logAudit(req, 'changed password', 'User', req.user.id, 'Password updated');
+  sendPasswordChanged(updated);
   res.json({ message: 'Password updated.', token: signToken(updated) });
 });
 

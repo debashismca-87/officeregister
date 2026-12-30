@@ -19,6 +19,8 @@ import notificationRoutes from './routes/notifications.mjs';
 import auditRoutes from './routes/audit.mjs';
 import onboardingRoutes from './routes/onboarding.mjs';
 import documentRoutes from './routes/documents.mjs';
+import emailRoutes from './routes/email.mjs';
+import { finishMail } from './mail.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -108,6 +110,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/onboarding', onboardingRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/email', emailRoutes);
 app.use('/api', documentRoutes);
 
 app.use('/api', (req, res) => {
@@ -156,7 +159,8 @@ let stopping = false;
 function shutDown() {
   if (stopping) return;
   stopping = true;
-  server.close(() => {
+  server.close(async () => {
+    await finishMail(5_000);
     db.close();
     process.exit(0);
   });

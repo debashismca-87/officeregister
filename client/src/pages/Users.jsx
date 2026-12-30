@@ -14,6 +14,8 @@ import {
   PageHeader
 } from '../ui.jsx';
 import { roleLabel } from '../format.js';
+import { useEmailEnabled } from '../email.js';
+import EmailPanel from '../components/EmailPanel.jsx';
 
 export default function Users() {
   const { user: currentUser, refresh } = useAuth();
@@ -147,6 +149,8 @@ export default function Users() {
         </div>
       )}
 
+      {currentUser.isOwner ? <EmailPanel /> : null}
+
       {modalOpen ? (
         <UserFormModal
           key={editing ? `user-${editing.id}` : 'new-user'}
@@ -171,6 +175,8 @@ export default function Users() {
 
 function UserFormModal({ user, users, employees, currentUserId, currentUser, onClose, onSaved }) {
   const isEdit = Boolean(user);
+  const emailEnabled = useEmailEnabled();
+  const mustType = !isEdit && !emailEnabled;
   const isSelf = isEdit && user.id === currentUserId;
   // Q10: only another working owner can change their own sign-in, role and status.
   const isProtected = isEdit && Boolean(user.protected_owner);
@@ -221,8 +227,8 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
         await api(`/users/${user.id}`, { method: 'PATCH', body: payload });
         onSaved('Portal user updated.');
       } else {
-        await api('/users', { method: 'POST', body: payload });
-        onSaved('Portal user created.');
+        const res = await api('/users', { method: 'POST', body: payload });
+        onSaved(res.invited ? `Portal user created. An invitation is on its way to ${res.user.email}.` : 'Portal user created.');
       }
     } catch (err) {
       setError(err.message);
@@ -280,12 +286,14 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
             />
           </Field>
           <Field
-            label={isEdit ? 'New password (optional)' : 'Password'}
+            label={isEdit ? 'New password (optional)' : emailEnabled ? 'Password (optional)' : 'Password'}
             htmlFor="user-password"
             hint={
               isEdit
                 ? 'Leave blank to keep the current password. A reset password must be changed at next sign-in.'
-                : 'At least 10 characters. The user must choose a new password at first sign-in.'
+                : emailEnabled
+                  ? 'Leave blank: the user gets an email with a link to choose their own password.'
+                  : 'At least 10 characters. The user must choose a new password at first sign-in.'
             }
           >
             <input
@@ -296,8 +304,8 @@ function UserFormModal({ user, users, employees, currentUserId, currentUser, onC
               value={form.password}
               onChange={update('password')}
               disabled={isProtected}
-              required={!isEdit}
-              minLength={form.password || !isEdit ? 10 : undefined}
+              required={mustType}
+              minLength={form.password || mustType ? 10 : undefined}
             />
           </Field>
           <Field label="Role" htmlFor="user-role">

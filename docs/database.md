@@ -31,6 +31,7 @@ holidays   (standalone, unique date)
 audit_log  (standalone, user_id/user_name snapshot)
 payroll_locks (month primary key, standalone)
 retired_employee_codes (employee_code primary key, standalone)
+password_links (token_hash primary key, → users)
 ```
 
 Deleting an employee (admin only) removes: linked `users` rows (explicit delete in route), attendance, leave requests, payroll rows, documents, onboarding + tasks (FK cascades). Department deletion is blocked while any employee references it; `users.employee_id` is `SET NULL`.
@@ -225,6 +226,10 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `done_at` | TEXT | set when completed, cleared on reopen |
 | `position` | INTEGER DEFAULT 0 | template order |
 
+### `password_links`
+
+Single-use links for choosing a password. `token_hash` is the SHA-256 of the link's token, so the table and its backups hold no usable link; `expires_at` is in milliseconds. A user has at most one.
+
 ### `retired_employee_codes`
 
 Codes of deleted employees, so `nextEmployeeCode` never gives one out again. Codes deleted before this table existed are not in it.
@@ -260,7 +265,7 @@ Unique constraints also index `attendance(employee_id, date)` and `payroll(emplo
 
 `server/db.mjs` runs automatically on every server start:
 
-1. **Create tables/indexes** — all 14 tables with `IF NOT EXISTS` (fresh databases get the latest schema; older databases keep their existing tables).
+1. **Create tables/indexes** — all 15 tables with `IF NOT EXISTS` (fresh databases get the latest schema; older databases keep their existing tables).
 2. **`leave_requests` CHECK rebuild** — if the existing table SQL does not include `'Comp Off'`, the table is rebuilt inside a transaction:
    - `PRAGMA foreign_keys = OFF`, `BEGIN`
    - rename `leave_requests` → `leave_requests_legacy`

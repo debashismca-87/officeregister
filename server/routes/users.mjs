@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { db } from '../db.mjs';
 import {
@@ -10,6 +11,8 @@ import {
 } from '../auth.mjs';
 import { ROLES, isValidEmail, str } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
+import { mailEnabled } from '../mail.mjs';
+import { cancelLinks, loginEmailChanged, sendInvitation, sendPasswordChanged } from '../password-links.mjs';
 
 const router = Router();
 router.use(authRequired, requireRole('admin'));
@@ -41,7 +44,9 @@ router.post('/', (req, res) => {
   const body = req.body ?? {};
   const name = str(body.name);
   const email = str(body.email).toLowerCase();
-  const password = typeof body.password === 'string' ? body.password : '';
+  // With email set up the password can be left out: the person chooses one from the invitation.
+  const typedPassword = typeof body.password === 'string' ? body.password : '';
+  const password = typedPassword || (mailEnabled ? crypto.randomBytes(24).toString('base64url') : '');
   const role = str(body.role) || 'employee';
   const employeeId = body.employee_id ? Number(body.employee_id) : null;
   const requestedOwner = body.is_owner === true || body.is_owner === 1 || body.is_owner === '1';
@@ -80,7 +85,8 @@ router.post('/', (req, res) => {
     user.id,
     `${name} · ${role}${requestedOwner ? ' · company owner' : ''}${employeeId ? ` · employee #${employeeId}` : ''}`
   );
-  res.status(201).json({ user });
+  sendInvitation(user);
+  res.status(201).json({ user, invited: mailEnabled });
 });
 
 router.patch('/:id', (req, res) => {
@@ -205,7 +211,14 @@ router.patch('/:id', (req, res) => {
     id
   );
 
+  if (next.email !== existing.email.toLowerCase()) loginEmailChanged(existing, next.email);
+  if (passwordReset) {
+    cancelLinks(id);
+    sendPasswordChanged({ name: next.name, email: next.email });
+  }
+
   const changes = [];
+  if (next.email !== existing.email.toLowerCase()) changes.push(`email ${existing.email} → ${next.email}`);
   if (existing.role !== next.role) changes.push(`role ${existing.role} → ${next.role}`);
   if (existing.active !== next.active) changes.push(next.active ? 'activated' : 'deactivated');
   if (existing.is_owner !== nextIsOwner) {

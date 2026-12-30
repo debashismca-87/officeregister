@@ -31,7 +31,8 @@ const server = await startTestServer({ port: 4989, dbPath: scratchDbPath('ui-pay
 async function call(method, uri, token, body) {
   const res = await fetch(`${server.baseUrl}/api${uri}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    // Browser steps block this process, so a kept-alive connection can be closed unnoticed.
+    headers: { Connection: 'close', 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
   const data = await res.json();

@@ -4,6 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
+import { useEmailEnabled } from '../email.js';
 import { Alert, Badge, ErrorBlock, Field, LoadingBlock, PageHeader } from '../ui.jsx';
 import { roleLabel } from '../format.js';
 
@@ -54,6 +55,7 @@ export default function EmployeeForm({ mode }) {
   const [createLogin, setCreateLogin] = useState(false);
   const [loginRole, setLoginRole] = useState('employee');
   const [loginPassword, setLoginPassword] = useState('');
+  const emailEnabled = useEmailEnabled();
 
   useEffect(() => {
     let active = true;
@@ -149,7 +151,7 @@ export default function EmployeeForm({ mode }) {
       } else {
         const res = await api('/employees', { method: 'POST', body: payload });
         toast.success(
-          `${res.employee.first_name} ${res.employee.last_name} was added. An onboarding checklist was created.`
+          `${res.employee.first_name} ${res.employee.last_name} was added. An onboarding checklist was created.${res.invited ? ' An invitation email is on its way.' : ''}`
         );
         navigate(`/employees/${res.employee.id}`);
       }
@@ -540,8 +542,9 @@ export default function EmployeeForm({ mode }) {
                   <span>
                     <strong>Create a portal login for this employee</strong>
                     <span className="field-hint block">
-                      The employee signs in with the email address above and the password you set here. They will be
-                      asked to choose a new password on first sign-in.
+                      {emailEnabled
+                        ? 'The employee gets an email with a link to choose a password, and signs in with the email address above.'
+                        : 'The employee signs in with the email address above and the password you set here. They will be asked to choose a new password on first sign-in.'}
                     </span>
                   </span>
                 </label>
@@ -561,9 +564,13 @@ export default function EmployeeForm({ mode }) {
                       </select>
                     </Field>
                     <Field
-                      label="Temporary password"
+                      label={emailEnabled ? 'Temporary password (optional)' : 'Temporary password'}
                       htmlFor="login_password"
-                      hint="At least 10 characters. Share it with the employee securely."
+                      hint={
+                        emailEnabled
+                          ? 'Leave blank to let the employee choose one from the email.'
+                          : 'At least 10 characters. Share it with the employee securely.'
+                      }
                     >
                       <input
                         id="login_password"
@@ -572,7 +579,7 @@ export default function EmployeeForm({ mode }) {
                         autoComplete="new-password"
                         value={loginPassword}
                         onChange={(event) => setLoginPassword(event.target.value)}
-                        required
+                        required={!emailEnabled}
                         minLength={10}
                       />
                     </Field>

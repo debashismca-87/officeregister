@@ -118,6 +118,7 @@ export function resetAll(db) {
     'payroll',
     'leave_requests',
     'attendance',
+    'password_links',
     'users',
     'employees',
     'departments'

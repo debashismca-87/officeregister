@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './auth.jsx';
 import { ToastProvider } from './toast.jsx';
 import Layout from './components/Layout.jsx';
 import Login from './pages/Login.jsx';
+import { ForgotPassword, ResetPassword } from './pages/PasswordReset.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Employees from './pages/Employees.jsx';
 import EmployeeForm from './pages/EmployeeForm.jsx';
@@ -54,6 +55,8 @@ export default function App() {
         <ToastProvider>
           <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
             <Route
               element={
                 <RequireAuth>

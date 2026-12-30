@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express, { Router } from 'express';
 import { db, nextEmployeeCode } from '../db.mjs';
 import {
@@ -20,6 +21,8 @@ import {
 } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
 import { pensionEligible } from '../statutory.mjs';
+import { mailEnabled } from '../mail.mjs';
+import { loginEmailChanged, sendInvitation } from '../password-links.mjs';
 import { managerUserIds, notifyUsers } from '../notify.mjs';
 import { createOnboardingForEmployee } from '../onboarding-utils.mjs';
 
@@ -373,7 +376,9 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
     if (['hr', 'admin'].includes(loginRole) && !req.user.isOwner) {
       return res.status(403).json({ error: 'Only a company owner can grant HR or administrator portal access.' });
     }
+    // With email set up the password can be left out: the person chooses one from the invitation.
     loginPassword = typeof body.login_password === 'string' ? body.login_password : '';
+    if (!loginPassword && mailEnabled) loginPassword = crypto.randomBytes(24).toString('base64url');
     if (loginPassword.length < 10) {
       return res.status(400).json({ error: 'Portal password must be at least 10 characters.' });
     }
@@ -439,7 +444,8 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
     db.exec('COMMIT');
 
     const employee = db.prepare(`${EMPLOYEE_SELECT} WHERE e.id = ?`).get(id);
-    const login = db.prepare('SELECT id, email, role, active FROM users WHERE employee_id = ?').get(id) ?? null;
+    const login = db.prepare('SELECT id, name, email, role, active FROM users WHERE employee_id = ?').get(id) ?? null;
+    if (login) sendInvitation(login);
     logAudit(req, 'created employee', 'Employee', id, `${code} — ${data.first_name} ${data.last_name}, ${data.designation}`);
     notifyUsers(managerUserIds(), {
       title: 'New employee onboarded',
@@ -447,7 +453,7 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
       type: 'onboarding',
       link: '/onboarding'
     });
-    res.status(201).json({ employee, login, onboarding: onboardingSummary(id) });
+    res.status(201).json({ employee, login, invited: Boolean(login) && mailEnabled, onboarding: onboardingSummary(id) });
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
@@ -468,7 +474,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     .get(data.email, id);
   if (dupEmp) return res.status(409).json({ error: 'Another employee already uses this email address.' });
 
-  const linked = db.prepare('SELECT id, email, role, is_owner, active FROM users WHERE employee_id = ?').get(id);
+  const linked = db.prepare('SELECT id, name, email, role, is_owner, active FROM users WHERE employee_id = ?').get(id);
 
   // Owner decision Q1: nobody changes their own salary/statutory flags; pay changes for
   // HR/administrator employees require a company owner.
@@ -519,8 +525,9 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     if (isProtectedOwner(linked.id, req.user)) {
       return res.status(403).json({ error: "You cannot change another company owner's login email." });
     }
-    if (linked.role === 'admin' && req.user.role !== 'admin') {
-      return res.status(403).json({ error: "Only an administrator can change an administrator's login email." });
+    // Whoever receives a login's email can reset its password, so HR cannot redirect a colleague's.
+    if (['hr', 'admin'].includes(linked.role) && req.user.role !== 'admin' && linked.id !== req.user.id) {
+      return res.status(403).json({ error: 'Only an administrator can change the login email of HR and administrator accounts.' });
     }
     const clash = db
       .prepare('SELECT id FROM users WHERE lower(email) = lower(?) AND id != ?')
@@ -579,7 +586,10 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     throw err;
   }
 
+  if (linked && employeeEmailChanged) loginEmailChanged(linked, data.email);
+
   const changes = [];
+  if (employeeEmailChanged) changes.push('email changed');
   if (existing.status !== data.status) changes.push(`status ${existing.status} → ${data.status}`);
   if (Number(existing.monthly_salary) !== Number(data.monthly_salary)) changes.push('salary updated');
   if (existing.department_id !== data.department_id) changes.push('department changed');

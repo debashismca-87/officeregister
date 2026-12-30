@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../auth.jsx';
+import { useEmailEnabled } from '../email.js';
 import { Field } from '../ui.jsx';
 
 export default function Login() {
@@ -12,6 +13,7 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const emailEnabled = useEmailEnabled();
 
   if (user) return <Navigate to="/dashboard" replace />;
 
@@ -122,7 +124,15 @@ export default function Login() {
             </button>
           </form>
 
-          <p className="login-foot">Forgot your password? Contact your portal administrator to reset it.</p>
+          <p className="login-foot">
+            {emailEnabled ? (
+              <Link to="/forgot-password" className="btn-link">
+                Forgot your password?
+              </Link>
+            ) : (
+              'Forgot your password? Contact your portal administrator to reset it.'
+            )}
+          </p>
         </div>
       </section>
     </div>

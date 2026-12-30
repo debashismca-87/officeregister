@@ -48,7 +48,7 @@ Also leave replicas at one, use one server, and keep preview deployments off.
 
 2. Open the application's **Environment Variables** and add `JWT_SECRET` with that value. Make it available at runtime only, not during the build.
 
-Never share this value. Nothing else is needed: the image already sets the time zone (India), port, proxy setting and database location. Do not add `HOST` or `SEED_DEMO_DATA`. The second would create demo accounts whose passwords are public.
+Never share this value. Nothing else is needed: the image already sets the time zone (India), port, proxy setting and database location. To send email too, add the settings in [Email](./email.md). Do not add `HOST` or `SEED_DEMO_DATA`. The second would create demo accounts whose passwords are public.
 
 ## 6. Add the domain and deploy
 

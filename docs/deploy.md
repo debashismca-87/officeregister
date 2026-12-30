@@ -98,6 +98,7 @@ EOF'
 ```
 
 - Never share this file or put it on GitHub.
+- To send email too, add the settings in [Email](./email.md).
 - Do not set `SEED_DEMO_DATA`. It would create demo accounts whose passwords are public.
 - `TRUST_PROXY=1` is for Caddy alone. With Cloudflare, choose "DNS only"; otherwise Caddy reports Cloudflare's address for every visitor, and the sign-in limit is shared by all of them.
 

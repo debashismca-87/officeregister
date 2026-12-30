@@ -15,7 +15,7 @@ Line numbers are from the review date and will move as you edit.
 
 ## Third review: 30 December 2026, 20:17 (commit eec7efc)
 
-**After the fixes (same evening):** R1 to R5, 3.1 to 3.3, 3.5, 3.6, 3.4, 4.1 to 4.8 and 5.2 to 5.4 are fixed. `npm test` runs 523 checks and `npm run test:ui` 61; all pass. The CI workflow has not run yet because there is no Git remote. The list at the end shows what only people can finish.
+**After the fixes (same evening):** R1 to R5, 3.1 to 3.3, 3.5, 3.6, 3.4, 4.1 to 4.8 and 5.2 to 5.4 are fixed. `npm test` runs 523 checks and `npm run test:ui` 72; all pass. The CI workflow has not run yet because there is no Git remote. The list at the end shows what only people can finish.
 
 **Result at review:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
 

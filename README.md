@@ -65,7 +65,7 @@ npm start       # serves API + built client from http://localhost:4000
 | `npm run seed` | Seeds demo data into an empty database. If the database has data it refuses; `npm run seed -- --force` backs it up, then replaces everything |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, optional `--name`, `--password`, `--force`) |
 | `npm test` | Boots an isolated test server + database and runs 523 API checks (55 statutory, 295 integration, 31 regression, 52 owner decisions, 55 production, 35 email) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (61 checks, 9 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (72 checks, 10 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
 | `npm run backup` | Writes a consistent SQLite backup to `server/data/backups/` using `VACUUM INTO` |
 | `npm run restore -- <file>` | Checks a backup, saves the current database, then replaces it. Stop the portal first |
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
@@ -125,6 +125,15 @@ function AttendanceRegister() {
     return list;
   }, [month, today]);
 
+  // Open the current month at today instead of the 1st, once per month shown.
+  const scrollRef = useRef(null);
+  const isLoaded = Boolean(current);
+  useEffect(() => {
+    const box = scrollRef.current;
+    const cellOfToday = box?.querySelector('thead .is-today');
+    if (cellOfToday) box.scrollLeft += cellOfToday.getBoundingClientRect().right - box.getBoundingClientRect().right + 1;
+  }, [month, isLoaded]);
+
   const isFirstLoad = !current && !error;
 
   return (
@@ -153,7 +162,7 @@ function AttendanceRegister() {
             </span>
           </div>
           <div className={`table-wrap attendance-panel${loading ? ' is-loading' : ''}`}>
-            <div className="attendance-scroll">
+            <div className="attendance-scroll" ref={scrollRef}>
               <table className="att-table">
                 <thead>
                   <tr>

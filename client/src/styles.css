@@ -1007,6 +1007,12 @@ select.input {
   overflow-x: auto;
 }
 
+/* Keeps hidden labels inside the scrolling box, so they cannot widen the page. */
+.table-wrap,
+.table-scroll {
+  position: relative;
+}
+
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -1525,6 +1531,7 @@ dialog.modal {
   background: transparent;
   width: calc(100% - 32px);
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   color: var(--ink);
 }
 
@@ -1548,6 +1555,7 @@ dialog.modal-lg {
   display: flex;
   flex-direction: column;
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -3455,6 +3463,44 @@ dialog.modal-lg {
   .table th,
   .table td {
     padding: 9px 10px;
+  }
+
+  /* Row buttons stay in view while the rest of the table scrolls sideways. */
+  .table .actions-col,
+  .table:has(.actions-col) tbody td:last-child:not([colspan]) {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    max-width: 132px;
+    box-shadow: -6px 0 8px -6px rgba(11, 20, 16, 0.18);
+  }
+
+  .table:has(.actions-col) tbody td:last-child:not([colspan]) {
+    background: var(--surface);
+  }
+
+  /* Large enough for a thumb. */
+  .btn-sm {
+    height: 36px;
+  }
+
+  .btn-icon {
+    width: 38px;
+    height: 38px;
+  }
+
+  .att-table .att-emp-col {
+    min-width: 132px;
+    max-width: 132px;
+    padding: 6px 8px;
+  }
+
+  .att-emp .avatar {
+    display: none;
+  }
+
+  .att-emp-name {
+    max-width: 116px;
   }
 
   .month-input {

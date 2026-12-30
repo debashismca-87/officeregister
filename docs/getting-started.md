@@ -77,7 +77,7 @@ To run behind a reverse proxy (nginx, IIS, Caddy), forward everything to port 40
 | `npm run seed` | Seeds demo data into an empty database; needs `-- --force` when data exists, and then backs up before **replacing everything** |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, `--name`, `--password`, `--force`, or `ADMIN_*` env vars) |
 | `npm test` | Boots an isolated API server on :4999 with a temporary database and runs 295 integration checks, then 31 regression checks on :4996 52 owner-decision checks on :4995 and 55 production checks on :4994 and 35 email checks on :4993 (after 55 statutory-amount checks) (derived from the current date; see Testing → date simulations) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (61 checks, 9 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (72 checks, 10 files) via `agent-browser` (skips cleanly locally if the CLI is not installed; fails in CI when it is missing; a `JWT_SECRET` and demo-seeding flag are supplied to the scratch server) |
 | `npm run backup` | Writes a consistent copy of the database to `server/data/backups/officeregister-<timestamp>.db` via `VACUUM INTO` |
 | `npm run restore -- <file>` | Checks the backup, saves the current database, then replaces it |
 

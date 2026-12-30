@@ -77,16 +77,16 @@ try {
   await signIn('priya.sen@chakraborty.in', 'Welcome@123');
   let wide = await fits(['/dashboard', '/leave', '/payroll', '/profile', '/attendance']);
   check('staff pages fit a phone', wide.length === 0, wide.join(', '));
-  check('staff can reach Check in', browser.evalJson(reachable(button('Check in'))));
+  check('staff can reach Check in', await wait(reachable(button('Check in'))));
   await press('Check in');
   check('and check in', await wait(`Boolean(${button('Check out')})`));
   await open('/leave?apply=1');
   await wait(`Boolean(document.querySelector('#leave-reason'))`);
-  check('the leave form and its button fit the screen', browser.evalJson(reachable(`document.querySelector('button[form=apply-leave-form]')`)));
+  check('the leave form and its button fit the screen', await wait(reachable(`document.querySelector('button[form=apply-leave-form]')`)));
   await open('/payroll');
   const slip = `document.querySelector('tbody tr td:last-child button')`;
   check('payslips are cards with the column name on each value', browser.evalJson(`(() => { const td = document.querySelector('tbody td:nth-child(2)'); return td.dataset.label === 'Basic salary' && getComputedStyle(td, '::before').content.includes('Basic salary') && getComputedStyle(document.querySelector('thead')).display === 'none'; })()`));
-  check('payslip buttons are in reach', browser.evalJson(reachable(slip)));
+  check('payslip buttons are in reach', await wait(reachable(slip)));
   browser.evalJson(`(() => { ${slip}.click(); return true; })()`);
   await wait(`Boolean(document.querySelector('dialog[open]'))`);
   check('a payslip fits the screen', browser.evalJson(`(() => { const d = document.querySelector('dialog[open]').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && d.bottom <= innerHeight; })()`));
@@ -107,13 +107,13 @@ try {
     if (process.env.SHOT) browser.run(['screenshot', `${process.env.SHOT}/w-${tab}.png`]);
   }
   check('administrator pages fit a phone', wide.length === 0, wide.join(', '));
-  check('the bottom menu is in reach', browser.evalJson(reachable(`document.querySelector('.bottom-nav a[href="/attendance"]')`)));
+  check('the bottom menu is in reach', await wait(reachable(`document.querySelector('.bottom-nav a[href="/attendance"]')`)));
   await press('More', `document.querySelector('.bottom-nav')`);
   await wait(reachable(`document.querySelector('.sidebar a[href="/leave"]')`));
   browser.evalJson(`(() => { document.querySelector('.sidebar a[href="/leave"]').click(); return true; })()`);
   check('the menu opens a page and closes', await wait(`location.pathname === '/leave' && !document.querySelector('.sidebar.open')`));
   await wait(`Boolean(${button('Review')})`);
-  check('leave can be reviewed', browser.evalJson(reachable(button('Review'))));
+  check('leave can be reviewed', await wait(reachable(button('Review'))));
   await press('Review');
   check('Approve is in reach', await wait(reachable(button('Approve', `document.querySelector('dialog[open]')`))));
   await open('/attendance');
@@ -121,7 +121,7 @@ try {
   check('attendance opens with the list for today', browser.evalJson(`document.querySelector('.day-nav').textContent.startsWith('Today') && !document.querySelector('.att-table').checkVisibility()`));
   browser.evalJson(`(() => { document.querySelector('.day-row').click(); return true; })()`);
   await wait(`Boolean(document.querySelector('#att-status'))`);
-  check('one tap opens the entry, with Save in reach', browser.evalJson(reachable(`document.querySelector('dialog[open] button[form=attendance-form]')`)));
+  check('one tap opens the entry, with Save in reach', await wait(reachable(`document.querySelector('dialog[open] button[form=attendance-form]')`)));
   await open('/attendance');
   await press('Whole month');
   check('the month register opens at today', await wait(`(() => { const t = document.querySelector('thead .is-today').getBoundingClientRect(); return t.left >= 132 && t.right <= innerWidth; })()`));

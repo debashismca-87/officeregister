@@ -13,6 +13,44 @@ Reviewed 30 December 2026. This is a work list for the AI coder (or developer) f
 
 Line numbers are from the review date and will move as you edit.
 
+## Third review: 30 December 2026, 20:17 (commit eec7efc)
+
+**Result:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
+
+**Checks run:** `npm test` 295 of 295, also on 8 simulated dates; browser tests 27 of 27; client builds and matches `client/dist`; `npm audit` 0 vulnerabilities. Still reproducible: 3.5, 4.1, 4.4 and both parts of 4.5.
+
+### R1. A non-owner admin can bypass the pay rules by deleting an HR login (critical)
+
+- **Evidence:** Reproduced. Editing an HR payslip returned 403. After deleting that person's login, the same admin added a 500,000 bonus and marked the payslip Paid.
+- **Where:** `DELETE /:id` in `server/routes/users.mjs`. The pay checks look only at the role of the currently linked login.
+- **Fix:** only an owner may delete an HR or admin login. From code, `DELETE /:id` in `server/routes/employees.mjs` needs the same rule for employees linked to HR or admin logins, because it only protects owners.
+- **Done when:** a non-owner admin gets 403 for both, and the HR payslip is unchanged.
+
+### R2. A sole owner cannot link their own employee record
+
+- **Evidence:** Reproduced: the request returns 400, "You cannot change your own employee link."
+- **Problem:** the Q9 rule needs that link, so a sole owner cannot use it without first creating a second owner.
+- **Where:** `PATCH /:id` in `server/routes/users.mjs`
+- **Fix:** let a sole active owner set or change their own employee link, and audit it. Keep it blocked for everyone else.
+
+### R3. With two owners, one can switch the other off to approve their own pay
+
+- **Evidence:** Reproduced. Owner 1 deactivated owner 2, gave themselves a 500,000 bonus, marked it Paid and reactivated owner 2.
+- **OWNER DECISION (Q10):** whether owners fully trust each other. If yes, leave the rule as it is; the audit log records each step.
+- **Fix if not:** an owner cannot deactivate, demote or delete another owner alone; for example, require the other owner to step down themselves.
+
+### R4. Exit dates are not checked consistently
+
+- **Leave after leaving** (reproduced): someone serving notice can apply for leave that starts after their exit date. Refuse leave ending after it.
+- **Active with a past exit date** (reproduced through the API): the person keeps full access. Refuse an exit date unless the status is Resigned. Check CSV import too.
+- **Exit before joining** (reproduced): 2001-01-01 was accepted. Refuse an exit date before the joining date.
+- **Notice staff missing from screens** (from code): `Attendance.jsx`, `Leave.jsx`, `Reports.jsx` and `server/routes/dashboard.mjs` hide everyone with status Resigned, including people still working their notice. Use the `isEmployedOn` rule.
+
+### R5. `npm run seed` is now a bigger risk
+
+- **Evidence:** from code. `server/data/officeregister.db` is now the production database, and `npm run seed` still wipes it without asking (5.3).
+- **Fix:** refuse to seed a database that has users unless an explicit flag is given, and take a backup first.
+
 ## Second review: 30 December 2026, evening
 
 **Result (updated after fixes):** Phase 1 and Phase 2 are fixed, including second-review items N1–N9 and owner decision Q9; 5.1 date-dependent tests are fixed. **N7 is resolved:** the demo database was archived under `server/data/backups/` (gitignored) and a fresh empty production database was bootstrapped with a single owner account via `npm run create-admin` — no demo accounts or demo passwords remain. Phases 3 and 4, and Phase 5 items 5.2–5.4, are still open. Owner decisions Q3–Q8 remain unanswered.
@@ -106,7 +144,7 @@ Line numbers are from the review date and will move as you edit.
 ## Instructions for the AI coder
 
 1. **Protect the data first.** Run `npm run backup`. Never run `npm run seed` against `server/data/officeregister.db`: it wipes every table. For manual testing, set `DB_PATH` to a scratch file and `PORT` to a spare port.
-2. **Ask the owner before running `git init`.** The folder is not a Git repository, so there is currently no way to roll back.
+2. **Commit before you start** and after each item, so changes can be rolled back.
 3. **Work in the phase order below**, one item at a time. For each item, add a test that fails before the fix and passes after it.
 4. **Do not guess on items marked OWNER DECISION.** Ask, and leave that item until answered. The questions are collected at the end.
 5. **Keep existing data working.** Make schema changes through the startup migrations in `server/db.mjs` (`ensureColumn`), and test them on a copy of an existing database.
@@ -364,6 +402,7 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 | Q7 | Who can cancel approved leave? | HR or admin, before the leave starts |
 | Q8 | Should year-end leave be split between years? | Yes |
 | Q9 | Who approves the owner's own leave and pay if there is only one owner? | **Answered:** the single active owner approves their own leave and pay (self-review, edit/delete/process/mark-paid own payslip, own salary/statutory flags) while they are the only active owner; if another active owner exists, self-approval stays blocked. Implemented with `isSoleActiveOwner` and the `soleOwner` session field. |
+| Q10 | May one owner deactivate another owner, which allows self-approval? | Yes, if the owners fully trust each other; the audit log records it |
 
 ## What to keep
 
@@ -376,7 +415,7 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 ## Final check before real use
 
 - [ ] Every Phase 1 and Phase 2 item is done and tested.
-- [ ] The owner has answered Q1 to Q9, and payroll results match hand-calculated examples.
+- [ ] The owner has answered Q1 to Q10, and payroll results match hand-calculated examples.
 - [ ] `npm run build`, `npm test` and the browser tests pass.
 - [ ] Migrations were tested on a copy of the existing database.
 - [ ] `JWT_SECRET` is set, demo accounts are gone and HTTPS is on.

@@ -15,7 +15,7 @@ Line numbers are from the review date and will move as you edit.
 
 ## Third review: 30 December 2026, 20:17 (commit eec7efc)
 
-**After the fixes (same evening):** R1, R2, R4, R5, 3.5, 4.1, 4.4, 4.5, 4.6 and 4.7 are fixed, each with a regression test. Still open: R3 (Q10), 3.1 to 3.4, 3.6, 4.2, 4.3, 4.8, and the rest of 5.2 to 5.4. `npm test` runs 326 checks and `npm run test:ui` 32; all pass.
+**After the fixes (same evening):** R1, R2, R4, R5, 3.5, 4.1, 4.4, 4.5, 4.6 and 4.7 are fixed, each with a regression test. Q3, Q4, Q6, Q7, Q8 and Q10 are now answered, so only the statutory rates in 3.4 (Q5) wait for the owner. Still open: R3, 3.1 to 3.4, 3.6, 4.2, 4.3, 4.8, and the rest of 5.2 to 5.4. `npm test` runs 326 checks and `npm run test:ui` 32; all pass.
 
 **Result at review:** N1 to N9 were rechecked. Every bypass reported in the second review is now refused. One new pay bypass (R1) was found. Do R1 to R5 and 5.3 next, then Phase 4. Phase 3 still waits for Q3 to Q6.
 
@@ -42,7 +42,7 @@ Line numbers are from the review date and will move as you edit.
 - **Evidence:** Reproduced. Owner 1 deactivated owner 2, gave themselves a 500,000 bonus, marked it Paid and reactivated owner 2.
 - **OWNER DECISION (Q10):** whether owners fully trust each other. If yes, leave the rule as it is; the audit log records each step.
 - **Fix if not:** an owner cannot deactivate, demote or delete another owner alone; for example, require the other owner to step down themselves.
-- **Status:** Open. Waiting for Q10.
+- **Status:** Open. Q10 is answered; see the decisions table. Resetting another owner's password or changing their login email must be refused too, or it would get round the rule.
 
 ### R4. Exit dates are not checked consistently
 
@@ -408,14 +408,14 @@ There are none, which is why 1.1 was missed. Cover sign-in, employee paging, app
 |---|---|---|
 | Q1 | Who approves leave and pay changes for HR and admins? | **Answered:** the Owner of the company/organization. Implemented as `users.is_owner` (company owner): only an owner can review HR/administrator leave and change/delete/process/mark-paid HR/administrator pay; nobody approves their own leave, payslip or pay. `create-admin` and the seeded admin are owners; owners can designate other admins. |
 | Q2 | When does a resigned person lose access? | **Answered:** access ends after the exit date (immediately if no exit date is set), but former staff keep **1 month** of access to payslips and other formalities (read-only window for own payslips, own documents/downloads, own profile, password change), then no access. |
-| Q3 | How is a part month's salary calculated? | Follow the company's existing written policy |
-| Q4 | Which days reduce pay? | Approved Unpaid leave; decide Absent and unmarked days explicitly |
+| Q3 | How is a part month's salary calculated? | **Answered (common Indian corporate practice, which the owner delegated):** calendar days. Salary × calendar days employed ÷ calendar days in the month, counting the joining and exit dates. Example: 31,000 joining on 28 December = 31,000 × 4 ÷ 31 = 4,000. |
+| Q4 | Which days reduce pay? | **Answered (same delegation):** approved Unpaid leave and days marked Absent reduce pay by salary ÷ calendar days in the month; an unpaid half day counts as 0.5. Paid leave, weekends and holidays never reduce pay. Unmarked days are not deducted, but HR gets a warning before generating payroll. |
 | Q5 | What are the correct professional tax and ESI rules? | Ask the accountant |
-| Q6 | Should staff see Draft payslips? | No, only Processed and Paid |
-| Q7 | Who can cancel approved leave? | HR or admin, before the leave starts |
-| Q8 | Should year-end leave be split between years? | Yes |
+| Q6 | Should staff see Draft payslips? | **Answered:** no. Staff see only Processed and Paid payslips. |
+| Q7 | Who can cancel approved leave? | **Answered:** HR or admin, before the leave starts; the balance is restored. Cancelling approved HR/admin leave needs an owner, matching the approval rule. Staff cannot cancel approved leave themselves. |
+| Q8 | Should year-end leave be split between years? | **Answered:** yes. Each day counts against the balance of the calendar year it falls in. |
 | Q9 | Who approves the owner's own leave and pay if there is only one owner? | **Answered:** the single active owner approves their own leave and pay (self-review, edit/delete/process/mark-paid own payslip, own salary/statutory flags) while they are the only active owner; if another active owner exists, self-approval stays blocked. Implemented with `isSoleActiveOwner` and the `soleOwner` session field. |
-| Q10 | May one owner deactivate another owner, which allows self-approval? | Yes, if the owners fully trust each other; the audit log records it |
+| Q10 | May one owner deactivate another owner, which allows self-approval? | **Answered:** no. An owner cannot deactivate, demote or delete another owner; an owner gives up owner status themselves. The last active owner still cannot step down. |
 
 ## What to keep
 

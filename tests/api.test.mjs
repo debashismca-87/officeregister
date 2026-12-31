@@ -675,7 +675,7 @@ try {
   check('comp-off leave seeded', compOffExists);
 
   const balances = await call('GET', '/leaves/balance', { token: emp });
-  check('leave balances include Comp Off', balances.status === 200 && balances.data.balances.some((b) => b.type === 'Comp Off' && b.entitlement === null));
+  check('leave balances include Comp Off', balances.status === 200 && balances.data.balances.some((b) => b.type === 'Comp Off' && b.entitlement >= 0));
 
   // Pick a future Mon–Wed week (weeks ahead, so it cannot overlap seeded leave) in one calendar
   // month whose Monday and Wednesday are not holidays; make Tuesday a holiday (or reuse one).
@@ -733,7 +733,12 @@ try {
   const halfAttendance = await call('GET', `/attendance?month=${halfDayDate.slice(0, 7)}&employeeId=1`, { token: hr });
   check('approved half-day marks Half Day attendance', halfAttendance.data.records.some((r) => r.date === halfDayDate && r.status === 'Half Day'));
 
-  // Comp off request (next free working day after the half day)
+  // Comp off request (next free working day after the half day), from a day HR grants
+  const grantedComp = await call('POST', '/leaves/adjustments', {
+    token: hr,
+    body: { employee_id: 1, leave_type: 'Comp Off', year: Number(testAddDays(halfDayDate, 1).slice(0, 4)), days: 1, reason: 'Weekend support' }
+  });
+  check('HR can grant a comp off', grantedComp.status === 201);
   const compOffDate = testPickWorkingDate(testAddDays(halfDayDate, 1), holidaySet);
   const compOff = await call('POST', '/leaves', {
     token: emp,

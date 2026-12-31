@@ -72,7 +72,9 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 | `server/index.mjs` | Express app wiring, headers, static serving, error handling, port; conditional demo seeding (only when `SEED_DEMO_DATA` is enabled) |
 | `server/require-env.mjs` | Startup guard imported first: exits with a clear message when `JWT_SECRET` is missing |
 | `server/db.mjs` | Opens `node:sqlite` DB, creates tables, migrations (`ensureColumn`, `leave_requests` rebuild), `hasData()`, `nextEmployeeCode()` |
-| `server/util.mjs` | Constants (leave types/entitlements, statuses, roles, document categories, holiday types, `LATE_AFTER='09:45'`, `OVERTIME_AFTER='18:30'`, `MAX_LEAVE_RANGE_DAYS=366`, `LEAVE_YEAR_WINDOW=2`), date/number helpers, `isLateTime`, `overtimeMinutes`, `calendarDaysInclusive`, `enrichAttendanceRecord` |
+| `server/settings.mjs` | Company settings: dated rules for office hours, days off, leave and allowances |
+| `server/pay-details.mjs`, `server/payroll-files.mjs` | Bank and statutory numbers; bank, PF and ESI files |
+| `server/util.mjs` | Constants (leave types, statuses, roles, document categories, holiday types, `MAX_LEAVE_RANGE_DAYS=366`, `LEAVE_YEAR_WINDOW=2`), date/number helpers, `isLateTime`, `overtimeMinutes`, `calendarDaysInclusive`, `enrichAttendanceRecord` |
 | `server/calendar.mjs` | Holiday-aware workday helpers: `getHolidayMap`, `getHolidaySet`, `isHoliday`, `isWorkingDay`, `workingDaysInRange`, `countWorkdaysWithHolidays` |
 | `server/auth.mjs` | scrypt hash/verify, JWT sign/verify (`tv` token version), `authRequired` (active, token version, employment access, forced-password gate, alumni allowlist), `requireRole`, `publicUser` |
 | `server/access.mjs` | `getEmploymentAccess(employeeId)` (active / alumni / ended with exit-date + 1-month window), `addMonthsClamped`, `alumniRequestAllowed(req, employeeId)` read-only allowlist |
@@ -148,7 +150,7 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 | `components/CommandPalette.jsx` | `Ctrl/Cmd + K` modal: pages, quick actions and (for managers) employees; keyboard navigation |
 | `components/Charts.jsx` | `DepartmentBars`, `AttendanceTrend` (7-day stacked bars + legend), `MonthlyBars` (12-month bars) |
 | `components/CheckInCard.jsx` | Today panel: status badges, late flag, in/out times, live elapsed timer, check-in/out actions, leave-today state |
-| `components/LeaveBalances.jsx` | Per-type balance rows with used/pending bars; handles uncapped types (Comp Off/Unpaid) |
+| `components/LeaveBalances.jsx` | Per-type balance rows with used/pending bars; Unpaid has no limit |
 | `components/ApplyLeaveModal.jsx` | Shared apply form (self or on-behalf), leave types from balances or defaults, half-day toggle, holiday-aware working-day preview |
 | `components/LeaveCalendar.jsx` | Month grid (Mon–Sun) with approved/pending leave chips and holidays; uses `/leaves` + `/holidays` |
 | `components/MonthPicker.jsx` | Prev/next month buttons + `<input type="month">`; `shiftMonth` helper |
@@ -175,7 +177,7 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 
 ### Payroll generation → payment → lock
 
-1. `POST /api/payroll/generate` validates month, checks lock, works out days paid for everyone employed in the month (`server/payroll-utils.mjs`), computes allowances (10%) and statutory defaults per employee flags (PF, ESI, PT) with `server/statutory.mjs`, inserts with `INSERT OR IGNORE` (idempotent) as `Draft`, audits.
+1. `POST /api/payroll/generate` validates month, checks lock, works out days paid for everyone employed in the month (`server/payroll-utils.mjs`), computes allowances (the month's rates) and statutory defaults per employee flags (PF, ESI, PT) with `server/statutory.mjs`, inserts with `INSERT OR IGNORE` (idempotent) as `Draft`, audits.
 2. `PATCH /api/payroll/:id` validates non-negative breakdown fields, recomputes total deductions and net (basic + allowances + bonus + arrears − deductions, must be ≥ 0), enforces forward-only status transitions, sets `processed_at`/`payment_date`, blocks paid rows and locked months, audits, and notifies the employee when status changes to Processed/Paid.
 3. `POST /api/payroll/mark-paid` (admin/HR, unlocked) promotes all `Processed` rows to `Paid` with today's `payment_date`, notifies each linked employee, audits.
 4. `POST /api/payroll/lock` (admin/HR) and `POST /api/payroll/unlock` (admin only) toggle `payroll_locks` and audit; handlers for generate/edit/delete/mark-paid consult `payroll_locks`.
@@ -219,8 +221,8 @@ The server is synchronous (no async DB calls), so no request interleaving happen
 
 | To change… | Edit |
 |---|---|
-| Late / overtime thresholds | `LATE_AFTER`, `OVERTIME_AFTER` in `server/util.mjs` (and matching display hints in `Attendance.jsx`) |
-| Leave types / annual entitlements | `LEAVE_TYPES`, `LEAVE_ENTITLEMENTS` in `server/util.mjs` (+ `leave_requests` CHECK constraint in `server/db.mjs`, and the client type list fallback in `ApplyLeaveModal.jsx`) |
+| Late / overtime thresholds | The Settings page; defaults in `server/settings.mjs` |
+| Leave types / annual entitlements | `LEAVE_TYPES`, in `server/util.mjs`; days on the Settings page (+ `leave_requests` CHECK constraint in `server/db.mjs`, and the client type list fallback in `ApplyLeaveModal.jsx`) |
 | Payroll statutory defaults | `server/statutory.mjs` |
 | Onboarding task template | `ONBOARDING_TEMPLATE` in `server/onboarding-utils.mjs` (applies to newly created onboarding records) |
 | Roles | `ROLES` in `server/util.mjs`, `users` CHECK constraint, `buildNav` in `Layout.jsx`, route `RoleGate`s in `App.jsx`, `requireRole` calls |

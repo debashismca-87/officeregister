@@ -3,7 +3,7 @@ import { CalendarOff, Clock, LogIn, LogOut } from 'lucide-react';
 import { api } from '../api.js';
 import { useToast } from '../toast.jsx';
 import { Badge, StatusBadge } from '../ui.jsx';
-import { formatElapsed, formatLongDate, isLateTime, minutesSinceTime } from '../format.js';
+import { formatElapsed, formatLongDate, minutesSinceTime } from '../format.js';
 
 export default function CheckInCard({ date, record, onUpdated }) {
   const toast = useToast();
@@ -13,7 +13,7 @@ export default function CheckInCard({ date, record, onUpdated }) {
   const onLeave = record?.status === 'Leave';
   const hasIn = Boolean(record?.check_in);
   const hasOut = Boolean(record?.check_out);
-  const late = hasIn && (record?.late ?? isLateTime(record?.check_in));
+  const late = hasIn && (Boolean(record?.late));
 
   useEffect(() => {
     if (!hasIn || hasOut) return undefined;

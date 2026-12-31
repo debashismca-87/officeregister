@@ -17,6 +17,7 @@ import Users from './pages/Users.jsx';
 import Profile from './pages/Profile.jsx';
 import Holidays from './pages/Holidays.jsx';
 import Onboarding from './pages/Onboarding.jsx';
+import Settings from './pages/Settings.jsx';
 
 function FullPageLoading() {
   return (
@@ -141,6 +142,7 @@ export default function App() {
                   </RoleGate>
                 }
               />
+              <Route path="/settings" element={<Settings />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Route>

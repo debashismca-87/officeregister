@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, getToken, setToken } from './api.js';
 import { forgetPhotos } from './photos.js';
+import { setWorkRules } from './format.js';
 import { ErrorBlock } from './ui.jsx';
 
 const AuthContext = createContext(null);
@@ -8,8 +9,17 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [employee, setEmployee] = useState(null);
+  // Current allowance rates; HR and administrators only.
+  const [payRates, setPayRates] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+
+  const applyMe = useCallback((data) => {
+    setWorkRules(data.rules?.work);
+    setPayRates(data.rules?.pay ?? null);
+    setEmployee(data.employee ?? null);
+    setUser(data.user);
+  }, []);
 
   const loadMe = useCallback(async () => {
     if (!getToken()) {
@@ -20,8 +30,7 @@ export function AuthProvider({ children }) {
     }
     try {
       const data = await api('/auth/me');
-      setUser(data.user);
-      setEmployee(data.employee ?? null);
+      applyMe(data);
       setLoadError('');
     } catch (err) {
       // A rejected session (401) is signed out by the listener below. Anything else is a passing
@@ -30,7 +39,7 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyMe]);
 
   useEffect(() => {
     loadMe();
@@ -51,15 +60,14 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (email, password) => {
     const data = await api('/auth/login', { method: 'POST', body: { email, password } });
     setToken(data.token);
-    setUser(data.user);
     try {
-      const me = await api('/auth/me');
-      setEmployee(me.employee ?? null);
+      applyMe(await api('/auth/me'));
     } catch {
       setEmployee(null);
+      setUser(data.user);
     }
     return data.user;
-  }, []);
+  }, [applyMe]);
 
   const logout = useCallback(() => {
     setToken(null);
@@ -68,8 +76,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, employee, loading, login, logout, refresh: loadMe }),
-    [user, employee, loading, login, logout, loadMe]
+    () => ({ user, employee, payRates, loading, login, logout, refresh: loadMe }),
+    [user, employee, payRates, loading, login, logout, loadMe]
   );
 
   if (loadError && !user && getToken()) {

@@ -28,6 +28,8 @@ import {
   roleLabel
 } from '../format.js';
 import LeaveBalances from '../components/LeaveBalances.jsx';
+import PayDetails from '../components/PayDetails.jsx';
+import LeaveAdjustModal from '../components/LeaveAdjustModal.jsx';
 
 const DOC_CATEGORIES = [
   'Offer Letter',
@@ -53,7 +55,7 @@ const MIME_BY_EXT = {
 
 export default function EmployeeDetail() {
   const { id } = useParams();
-  const { user } = useAuth();
+  const { user, payRates } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -67,6 +69,7 @@ export default function EmployeeDetail() {
   const [busyDoc, setBusyDoc] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -396,7 +399,7 @@ export default function EmployeeDetail() {
               </li>
             </ul>
             <p className="field-hint">
-              Payroll generation applies 10% allowances (HRA 8%, conveyance 2%) plus these statutory defaults. See{' '}
+              Payroll generation applies HRA {payRates?.hra ?? 8}% and conveyance {payRates?.conveyance ?? 2}% plus these statutory defaults. See{' '}
               <Link to="/payroll" className="btn-link">
                 payroll
               </Link>
@@ -412,6 +415,11 @@ export default function EmployeeDetail() {
           </div>
           <div className="panel-body">
             <LeaveBalances balances={balances} />
+          </div>
+          <div className="panel-foot">
+            <button type="button" className="btn-link" onClick={() => setAdjusting(true)}>
+              Change balance
+            </button>
           </div>
         </section>
 
@@ -441,6 +449,15 @@ export default function EmployeeDetail() {
             <Link to="/attendance" className="btn-link">
               Open attendance register
             </Link>
+          </div>
+        </section>
+
+        <section className="panel col-12" aria-labelledby="pay-details-heading">
+          <div className="panel-head">
+            <h2 id="pay-details-heading">Bank and statutory numbers</h2>
+          </div>
+          <div className="panel-body">
+            <PayDetails employee={emp} />
           </div>
         </section>
 
@@ -633,6 +650,9 @@ export default function EmployeeDetail() {
           if (!busyDoc) setDeletingDoc(null);
         }}
       />
+      {adjusting ? (
+        <LeaveAdjustModal employee={emp} onClose={() => setAdjusting(false)} onChanged={(next) => setData((prev) => ({ ...prev, balances: next }))} />
+      ) : null}
     </>
   );
 }

@@ -76,6 +76,8 @@ Deleting an employee (admin only) removes: linked `users` rows (explicit delete 
 | `eps_enabled` | INTEGER NOT NULL DEFAULT 1 | Pension (EPS) member. Set from the salary when omitted, and once for existing rows on upgrade |
 | `created_at`, `updated_at` | TEXT | |
 
+Also `bank_name`, `bank_account`, `bank_ifsc`, `pan`, `uan` and `esi_number` (text, optional; `PAY_DETAIL_FIELDS`).
+
 ### `users`
 
 | Column | Type / constraint | Notes |
@@ -130,7 +132,7 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `employee_id` | INTEGER NOT NULL → employees(id) ON DELETE CASCADE | |
 | `month` | TEXT NOT NULL | YYYY-MM; **UNIQUE(employee_id, month)** |
 | `basic_salary` | REAL NOT NULL | Employee monthly salary at generation time |
-| `allowances` | REAL DEFAULT 0 | default 10% of basic; always `hra + conveyance` |
+| `allowances` | REAL DEFAULT 0 | default by the `pay` rule, 10% of basic; always `hra + conveyance` |
 | `hra`, `conveyance` | REAL, nullable | The two parts of `allowances` (Q13); NULL on payslips paid before they existed |
 | `bonus` | REAL DEFAULT 0 | editable |
 | `arrears` | REAL DEFAULT 0 | carried-forward amount; editable |
@@ -148,6 +150,8 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 | `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `unpaid_amount` | REAL/INTEGER, nullable | How basic pay was worked out (Q3/Q4); NULL on older payslips |
 | `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi` | REAL, nullable | What the company pays on top of net pay (Q12); NULL on older payslips |
 | `created_at` | TEXT | |
+
+Also `paid_to`: last four digits of the account, set when the payslip is paid.
 
 ### `holidays`
 
@@ -229,6 +233,14 @@ Late/overtime are derived at read time (enriched fields `late`, `overtime_minute
 ### `password_links`
 
 Single-use links for choosing a password. `token_hash` is the SHA-256 of the link's token, so the table and its backups hold no usable link; `expires_at` is in milliseconds. A user has at most one.
+
+### `settings`
+
+Dated versions: `name`, `effective_from`, `value` (JSON). No row means the default in `server/settings.mjs`.
+
+### `leave_adjustments`
+
+HR's balance corrections: `employee_id`, `year`, `leave_type`, `days` (can be negative), `reason`, `created_by_name`, `created_at`.
 
 ### `retired_employee_codes`
 

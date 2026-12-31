@@ -1,5 +1,4 @@
 export const LEAVE_TYPES = ['Casual', 'Sick', 'Earned', 'Comp Off', 'Unpaid'];
-export const LEAVE_ENTITLEMENTS = { Casual: 12, Sick: 10, Earned: 15, 'Comp Off': null, Unpaid: null };
 export const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Half Day', 'Leave', 'WFH'];
 export const EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Contract', 'Intern'];
 export const EMPLOYEE_STATUSES = ['Active', 'On Leave', 'Resigned'];
@@ -15,9 +14,6 @@ export const DOCUMENT_CATEGORIES = [
   'Other'
 ];
 export const HOLIDAY_TYPES = ['Public Holiday', 'Company Holiday', 'Optional Holiday'];
-
-export const LATE_AFTER = '09:45';
-export const OVERTIME_AFTER = '18:30';
 
 // Leave request input limits (see docs/business-rules.md).
 export const MAX_LEAVE_RANGE_DAYS = 366;
@@ -79,11 +75,6 @@ export function addDays(dateStr, n) {
   return toDateStr(d);
 }
 
-export function isWeekend(dateStr) {
-  const day = parseDate(dateStr).getDay();
-  return day === 0 || day === 6;
-}
-
 export function dateRange(start, end) {
   const out = [];
   if (start > end) return out;
@@ -102,14 +93,6 @@ export function calendarDaysInclusive(start, end) {
   const utcStart = Date.UTC(y1, m1 - 1, d1);
   const utcEnd = Date.UTC(y2, m2 - 1, d2);
   return Math.floor((utcEnd - utcStart) / 86400000) + 1;
-}
-
-export function countWorkdays(start, end) {
-  let count = 0;
-  for (const d of dateRange(start, end)) {
-    if (!isWeekend(d)) count += 1;
-  }
-  return count;
 }
 
 export function monthOf(dateStr) {
@@ -144,25 +127,4 @@ export function str(value) {
 
 export function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
-
-export function isLateTime(checkIn) {
-  return Boolean(checkIn) && checkIn > LATE_AFTER;
-}
-
-export function overtimeMinutes(checkOut) {
-  if (!checkOut || checkOut <= OVERTIME_AFTER) return 0;
-  const [h, m] = checkOut.split(':').map(Number);
-  const total = h * 60 + m;
-  const cutoff = 18 * 60 + 30;
-  return Math.max(0, total - cutoff);
-}
-
-export function enrichAttendanceRecord(record) {
-  if (!record) return record;
-  return {
-    ...record,
-    late: isLateTime(record.check_in),
-    overtime_minutes: overtimeMinutes(record.check_out)
-  };
 }

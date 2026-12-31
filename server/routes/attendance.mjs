@@ -3,9 +3,6 @@ import { db } from '../db.mjs';
 import { authRequired, requireRole } from '../auth.mjs';
 import {
   ATTENDANCE_STATUSES,
-  LATE_AFTER,
-  OVERTIME_AFTER,
-  enrichAttendanceRecord,
   isDateStr,
   isMonthStr,
   isTimeStr,
@@ -17,12 +14,12 @@ import {
   isEmployedOn
 } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
+import { enrichAttendanceRecord } from '../settings.mjs';
 
 const router = Router();
 router.use(authRequired);
 
-const STATUS_KEYS = ['Present', 'WFH', 'Half Day', 'Leave', 'Absent'];
-const OVERTIME_CUTOFF_MINUTES = 18 * 60 + 30;
+const SUMMARY_KEYS = { Present: 'present', WFH: 'wfh', 'Half Day': 'half_day', Leave: 'leave', Absent: 'absent' };
 
 function resolveScope(req, res) {
   if (req.user.role === 'employee') {
@@ -66,41 +63,30 @@ router.get('/summary', (req, res) => {
   const month = monthFromQuery(req);
   const { start, end } = monthBounds(month);
 
-  let sql = `SELECT a.employee_id,
-      SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) AS present,
-      SUM(CASE WHEN a.status = 'WFH' THEN 1 ELSE 0 END) AS wfh,
-      SUM(CASE WHEN a.status = 'Half Day' THEN 1 ELSE 0 END) AS half_day,
-      SUM(CASE WHEN a.status = 'Leave' THEN 1 ELSE 0 END) AS leave,
-      SUM(CASE WHEN a.status = 'Absent' THEN 1 ELSE 0 END) AS absent,
-      SUM(CASE WHEN a.check_in IS NOT NULL AND a.check_in > '${LATE_AFTER}' THEN 1 ELSE 0 END) AS late_count,
-      SUM(CASE WHEN a.check_out IS NOT NULL AND a.check_out > '${OVERTIME_AFTER}'
-          THEN (CAST(substr(a.check_out, 1, 2) AS INTEGER) * 60 + CAST(substr(a.check_out, 4, 2) AS INTEGER)) - ${OVERTIME_CUTOFF_MINUTES}
-          ELSE 0 END) AS overtime_minutes,
-      COUNT(*) AS marked
-    FROM attendance a WHERE a.date BETWEEN ? AND ?`;
+  let sql = 'SELECT employee_id, date, status, check_in, check_out FROM attendance WHERE date BETWEEN ? AND ?';
   const params = [start, end];
   if (scope.employeeId) {
-    sql += ' AND a.employee_id = ?';
+    sql += ' AND employee_id = ?';
     params.push(scope.employeeId);
   }
-  sql += ' GROUP BY a.employee_id';
 
-  const rows = db
-    .prepare(sql)
-    .all(...params)
-    .map((r) => ({
-      employee_id: r.employee_id,
-      present: Number(r.present),
-      wfh: Number(r.wfh),
-      half_day: Number(r.half_day),
-      leave: Number(r.leave),
-      absent: Number(r.absent),
-      late_count: Number(r.late_count),
-      overtime_minutes: Number(r.overtime_minutes),
-      marked: Number(r.marked)
-    }));
+  // Counted here and not in SQL: the late and overtime times can change part-way through a month.
+  const byEmployee = new Map();
+  for (const record of db.prepare(`${sql} ORDER BY employee_id`).all(...params).map(enrichAttendanceRecord)) {
+    if (!byEmployee.has(record.employee_id)) {
+      byEmployee.set(record.employee_id, {
+        employee_id: record.employee_id,
+        present: 0, wfh: 0, half_day: 0, leave: 0, absent: 0, late_count: 0, overtime_minutes: 0, marked: 0
+      });
+    }
+    const row = byEmployee.get(record.employee_id);
+    row[SUMMARY_KEYS[record.status]] += 1;
+    row.late_count += record.late ? 1 : 0;
+    row.overtime_minutes += record.overtime_minutes;
+    row.marked += 1;
+  }
 
-  res.json({ month, summary: rows, statuses: STATUS_KEYS });
+  res.json({ month, summary: [...byEmployee.values()], statuses: Object.keys(SUMMARY_KEYS) });
 });
 
 router.get('/today', (req, res) => {

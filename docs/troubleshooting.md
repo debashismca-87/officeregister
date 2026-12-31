@@ -127,7 +127,7 @@ Common reasons:
 - `A leave request cannot span more than 366 calendar days.` — long ranges are rejected with 400 immediately; split them into separate requests if genuinely needed.
 - `Half-day leave cannot be taken on a weekend or holiday.` / `Half-day leave must start and end on the same date.`
 - `... already has a pending or approved leave request overlapping these dates.` — cancel or wait for the existing request.
-- `Not enough <type> leave. N day(s) available, M requested.` — available = entitlement − approved − pending for that year (Casual 12, Sick 10, Earned 15; Comp Off/Unpaid uncapped).
+- `Not enough <type> leave. N day(s) available, M requested.` — available = entitlement − approved − pending for that year (yearly days are on the Settings page; HR can correct one person with **Change balance**).
 - `This request has already been reviewed.` / `Only pending requests can be cancelled.`
 - **403** — you cannot review your own leave request (unless you are the sole active company owner — Q9), or the request belongs to an HR/administrator employee and you are not a company owner. The review button is replaced by a hint in the UI for those rows (sole active owners see it on their own requests).
 

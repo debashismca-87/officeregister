@@ -14,13 +14,17 @@
 
 **File:** `tests/email.test.mjs` · **Run:** part of `npm test` · **Checks:** 35. Own server (:4993), with fake Resend and SMTP servers, so nothing is really sent. Covers notifications, retries, password links, invitations and both providers.
 
+## Settings suite
+
+**File:** `tests/settings.test.mjs` · **Run:** part of `npm test` · **Checks:** 65. Own server (:4992) and scratch database. Covers dated settings, carry forward, joiners, comp off, balance corrections, bank and statutory numbers, and the bank, PF and ESI files.
+
 ## Production suite
 
 **File:** `tests/production.test.mjs` · **Run:** part of `npm test` · **Checks:** 55. Own server (:4994) and scratch folder. Covers company PF and ESI shares, the 4.8 fixes, automatic backups and restore.
 
 ## Automated API integration suite
 
-**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 295 · **Runtime:** a few seconds. All test dates are derived from the current date (5.1), so the suite passes under a simulated clock.
+**File:** `tests/api.test.mjs` · **Run:** `npm test` · **Checks:** 296 · **Runtime:** a few seconds. All test dates are derived from the current date (5.1), so the suite passes under a simulated clock.
 
 ### How it works
 
@@ -54,7 +58,7 @@ Your real database (`server/data/officeregister.db`) is **never touched** by the
 | Onboarding | seeded records (Nisha In progress, Manas Completed), list forbidden for employees, task completion completes record, reopening returns to In progress, employee can tick own Employee task but not HR task, employee cannot view others, `/onboarding/mine`, target date + notes update |
 | Documents | upload (metadata), list, own download content + Content-Disposition, other employee 403, MIME whitelist 400, delete |
 | Attendance | month list enriched with `late`/`overtime_minutes`, employee self-scope, summary late/OT fields, today, check-in/late field, double check-in 409, check-out, mark computes late + 40 min overtime, status validation |
-| Leave | seeded count and Comp Off presence, balances include Comp Off (null entitlement), holiday-aware counting (2 days for Mon–Wed spanning Republic Day), half-day on holiday rejected, half-day 0.5 days, approval marks `Half Day` attendance, Comp Off apply/cancel, approval marks working days only (skips holiday date), overlap 409, employee cannot review, cannot cancel approved, HR applies on behalf + cancels, notifications created, mark read / read all |
+| Leave | seeded count and Comp Off presence, balances include Comp Off, holiday-aware counting (2 days for Mon–Wed spanning Republic Day), half-day on holiday rejected, half-day 0.5 days, approval marks `Half Day` attendance, Comp Off apply/cancel, approval marks working days only (skips holiday date), overlap 409, employee cannot review, cannot cancel approved, HR applies on behalf + cancels, notifications created, mark read / read all |
 | Payroll | empty current month, lock → generate 409, HR unlock 403, admin unlock, generate for all active, idempotent second run, statutory defaults (Priya: PF 3000 capped, PT by slab), Contract employee PF 0, edit breakdown + Processed (bonus/arrears/tds), bulk mark-paid, paid row lock, backwards status 409, delete paid 409, delete draft, employee payslips include breakdown, employee notified |
 | Users | list admin, HR 403, create sets must-change, deactivate, password reset sets must-change, delete, change-password clears must-change; owner flag: seeded admin is owner, login exposes `isOwner`, only owner can create/grant owner, owner cannot remove own owner status |
 | Audit | records created employee / generated payroll / approved leave / locked payroll / uploaded document; entity filter; employee 403 |
@@ -97,7 +101,7 @@ Rules of thumb:
 2. `actions/setup-node@v4` with Node **22** and npm cache
 3. `npm ci`
 4. `npm run build` (Vite production build — catches client import/JSX errors)
-5. `npm test` (523 API checks; date-independent via clock-relative test data)
+5. `npm test` (589 API checks; date-independent via clock-relative test data)
 
 No database service or secrets are needed: everything runs against `node:sqlite` and the temporary test database. The test runner supplies its own `JWT_SECRET` and `SEED_DEMO_DATA` to the child server; add env overrides in the workflow only if you want non-default values.
 
@@ -190,7 +194,7 @@ Use `npm run seed -- --force` on a demo database before a manual pass to get con
 
 ## Known limitations of this test setup
 
-- Ten browser test files (77 checks) run through `agent-browser`. CI installs it and runs them, but the workflow has not run yet because the repository has no remote.
+- Eleven browser test files (92 checks) run through `agent-browser`. CI installs it and runs them, but the workflow has not run yet because the repository has no remote.
 - The suite runs sequentially against one shared temp database (UI tests each use their own scratch DB/port); adding parallel API checks would need separate DBs/ports.
 - Login rate limiting is in-memory per process (`ip|email` 10/15 min and per-IP 100/15 min) — restarting the server resets counters (intentional for a single-instance SME deployment). Behind a reverse proxy set `TRUST_PROXY` so per-IP keys use the real client address.
 - Note the per-IP login limit is exercised at the very end of the API suite (it temporarily blocks the test client's IP for logins).

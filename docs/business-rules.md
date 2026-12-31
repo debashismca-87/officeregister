@@ -2,13 +2,30 @@
 
 This document is the single source of truth for the rules the API enforces. Where a rule is implemented in code, the file is named so you know where to change it.
 
+## Company settings
+
+Implemented in `server/settings.mjs`; changed on the **Settings** page by company owners only.
+
+- Rules have a start date, and each date uses the version in force then. Changing a rule never rewrites earlier days or months.
+
+| Rule | Values | Starts | Default |
+|---|---|---|---|
+| `work` | `late_after`, `overtime_after`, `weekly_off` (0 = Sunday), `saturdays` (null = all, or for example `[2,4]`) | any day from the first of this month | 09:45, 18:30, Saturday and Sunday |
+| `leave` | `Casual`, `Sick`, `Earned`, `carry_max`, `prorate` | 1 January | 12, 10, 15, 30, on |
+| `pay` | `hra`, `conveyance` (% of basic, together 100 at most) | first of a month | 8, 2 |
+
+- Only a version that has not started can be removed.
+- Changing the days off counts pending and approved leave from that date again, like a holiday change.
+- After a `pay` change, payslips already generated for the month must be recalculated.
+- `company` (name, address, PF and ESI codes, logo) and `leave_start` have no date.
+
 ## Working days, weekends and holidays
 
-Implemented in `server/calendar.mjs` and `server/util.mjs`.
+Implemented in `server/calendar.mjs` and `server/settings.mjs`.
 
-- The working week is **Monday–Friday**. Saturdays and Sundays are never working days.
+- Weekly days off come from the `work` rule in force on that date. "Weekend" below means those days.
 - Any date present in the `holidays` table is **not** a working day.
-- Adding, moving, importing or deleting a holiday counts pending and approved leave across that date again (`syncLeaveWithHoliday`), and adds or clears its attendance mark. The API returns `leave_updated`.
+- Adding, moving, importing or deleting a holiday counts pending and approved leave across that date again (`syncLeaveFrom`), and adds or clears its attendance mark. The API returns `leave_updated`.
 - `workingDaysInRange(start, end)` returns the sorted list of dates in the inclusive range that are neither weekends nor holidays.
 - `countWorkdaysWithHolidays(start, end)` returns that list's length.
 - `isWorkingDay(date)` is false for weekends and holidays.
@@ -17,17 +34,23 @@ Implemented in `server/calendar.mjs` and `server/util.mjs`.
 
 ## Leave rules
 
-Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, constants in `server/util.mjs`.
+Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, amounts in `server/settings.mjs`.
 
 ### Types and entitlements per calendar year
 
-| Type | Annual entitlement |
+| Type | Annual entitlement (default) |
 |---|---|
 | Casual | 12 days |
 | Sick | 10 days |
-| Earned | 15 days |
-| Comp Off | uncapped (`null`) |
+| Earned | 15 days, plus unused days carried forward |
+| Comp Off | days worked on a day off or a holiday |
 | Unpaid | uncapped (`null`) |
+
+- **Carry forward:** unused earned leave moves to the next year, up to `carry_max`. Casual and sick leave do not. Counting begins with `leave_start`, by default the first year in use; nothing is carried from earlier years.
+- **Days cannot be used twice:** a request is refused when it would take days that the next year's leave already uses.
+- **New staff** get a part of the year (`prorate`), by months left and rounded to half days. The joining month counts when they join by the 15th.
+- **Comp off:** Present or WFH on a day off earns 1 day, Half Day earns 0.5. Unused days carry over without a limit.
+- **Corrections** (`leave_adjustments`): HR adds or removes days for one person, type and year, with a reason. Nobody corrects their own balance except a sole owner, and HR or administrator balances need a company owner.
 
 ### Balance calculation (`getLeaveBalances(employeeId, year)`)
 
@@ -66,6 +89,17 @@ Implemented in `server/routes/leaves.mjs`, `server/leave-utils.mjs`, constants i
 - **Approved (Q7):** only HR or an administrator, and only before the start date (409 otherwise; employees also get 409). Leave of HR/administrators needs a company owner, and nobody cancels their own approved leave except a sole owner (403). The balance is restored, attendance rows created by the approval are removed (rows HR corrected later stay), and the employee is notified. Audit "cancelled approved leave".
 - If the leave was Unpaid and its month's payslip is already paid or locked, the response has a `warning` naming the month; pay the deduction back as arrears.
 
+## Bank and statutory numbers
+
+Implemented in `server/pay-details.mjs` and `server/payroll-files.mjs`.
+
+- All optional. Account number 9 to 18 digits, always with an IFSC; PAN; UAN 12 digits; ESI number 10 digits. PAN, UAN and ESI number are unique.
+- Seen by HR, administrators and the person. They are left out of lists. Changing them follows the salary rules: never your own, and an owner for HR and administrators.
+- The person is notified when their account changes. The audit trail keeps only the last four digits.
+- **Bank file:** Processed payslips with an account that the caller may pay. It is blocked while one of them is out of date.
+- **PF and ESI files** wait until the month has no draft payslips. People without a UAN or ESI number are left out and named.
+- When a payslip is paid, `paid_to` keeps the last four digits of the account.
+
 ## Attendance rules
 
 Implemented in `server/routes/attendance.mjs` and `server/util.mjs`.
@@ -78,7 +112,7 @@ Implemented in `server/routes/attendance.mjs` and `server/util.mjs`.
   - stores today's date, status `Present` (if an existing record is `WFH`, it stays `WFH`; otherwise it becomes `Present`), `check_in = HH:MM` local time.
   - If a record already exists for today with `check_in = NULL` (e.g., seeded as Present), check-in fills it in.
 - **Check-out** (`POST /attendance/check-out`): requires today's record with a `check_in` (400 "Check in before checking out.") and no existing `check_out` (409); stores `check_out = HH:MM` local time.
-- **Derived fields** (`enrichAttendanceRecord`): `late = check_in > '09:45'` (strictly later; 09:45 itself is not late); `overtime_minutes` = minutes past 18:30 (`check_out - 1110` if `check_out > '18:30'`, else 0). Constants `LATE_AFTER`, `OVERTIME_AFTER` in `server/util.mjs`.
+- **Derived fields** (`enrichAttendanceRecord`): `late = check_in > '09:45'` (strictly later; 09:45 itself is not late); `overtime_minutes` = minutes past 18:30 (`check_out - 1110` if `check_out > '18:30'`, else 0). Both times are defaults; the `work` rule of that date decides.
 - **Manager mark** (`POST /attendance/mark`): validates employee exists, date, status, optional `HH:MM` times; upserts. **Clear** (`DELETE /attendance/:id`) removes the record. Both audited with employee/date/status details.
 - **Manager register:** non-resigned employees only; resigned employees' records are hidden from the matrix (but still in the database until deletion).
 - **Attendance %** (Reports → Attendance): `(Present + WFH + 0.5 × Half Day) / (Present + WFH + Half Day + Absent)` × 100, rounded; `—` when the denominator is 0. `Leave` records are excluded from both numerator and denominator.
@@ -255,10 +289,10 @@ The Activity report shows the newest 250 entries (or filtered by entity type) wi
 |---|---|---|
 | Timezone | Server local time (`toDateStr`, `timeNow`) | util.mjs |
 | Date format | `YYYY-MM-DD`; month `YYYY-MM`; time `HH:MM`; stamp `YYYY-MM-DD HH:MM:SS` | util.mjs |
-| Working week | Mon–Fri, excluding holidays table | calendar.mjs |
-| Leave entitlements | Casual 12, Sick 10, Earned 15, Comp Off/Unpaid uncapped | util.mjs |
-| Late threshold | `09:45` | util.mjs |
-| Overtime threshold | `18:30` | util.mjs |
+| Working week | Mon–Fri (default), excluding holidays table | settings.mjs, calendar.mjs |
+| Leave entitlements | Casual 12, Sick 10, Earned 15 (defaults) | settings.mjs |
+| Late threshold | `09:45` (default) | settings.mjs |
+| Overtime threshold | `18:30` (default) | settings.mjs |
 | PF | 12% of basic up to 25000 (15000 before October 2026) | statutory.mjs |
 | ESI | 0.75% of earned basic, rounded up, when enabled and full-month basic ≤ 21000 or already covered this period | statutory.mjs |
 | Professional tax | West Bengal slab on the month's gross, by month | statutory.mjs |

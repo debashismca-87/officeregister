@@ -487,7 +487,13 @@ function ImportEmployeesModal({ onClose, onImported }) {
         'monthly_salary',
         'gender',
         'dob',
-        'address'
+        'address',
+        'bank_name',
+        'bank_account',
+        'bank_ifsc',
+        'pan',
+        'uan',
+        'esi_number'
       ],
       [
         [
@@ -505,7 +511,13 @@ function ImportEmployeesModal({ onClose, onImported }) {
           '48000',
           'Male',
           '1998-05-10',
-          'Kolkata'
+          'Kolkata',
+          '',
+          '',
+          '',
+          '',
+          '',
+          ''
         ]
       ]
     );
@@ -548,7 +560,9 @@ function ImportEmployeesModal({ onClose, onImported }) {
             Required columns: <strong>first_name</strong>, <strong>last_name</strong>, <strong>email</strong>,{' '}
             <strong>department</strong> (name or code), <strong>designation</strong>, <strong>joining_date</strong>{' '}
             (YYYY-MM-DD) and <strong>monthly_salary</strong>. Optional: phone, employment_type, status, gender, dob,
-            address, exit_date, exit_reason (exit_date is required when status is Resigned).
+            address, exit_date, exit_reason (exit_date is required when status is Resigned), bank_name, bank_account,
+            bank_ifsc, pan, uan, esi_number. In Excel, format the account and UAN columns as text first, or it changes
+            long numbers.
           </p>
           <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={downloadTemplate}>

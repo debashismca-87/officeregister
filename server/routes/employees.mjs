@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express, { Router } from 'express';
-import { db, nextEmployeeCode } from '../db.mjs';
+import { PAY_DETAIL_FIELDS, db, nextEmployeeCode } from '../db.mjs';
 import {
   authRequired,
   hasOtherActiveOwner,
@@ -24,6 +24,7 @@ import { pensionEligible } from '../statutory.mjs';
 import { mailEnabled } from '../mail.mjs';
 import { loginEmailChanged, sendInvitation } from '../password-links.mjs';
 import { managerUserIds, notifyUsers } from '../notify.mjs';
+import { checkPayDetails, readPayDetails } from '../pay-details.mjs';
 import { createOnboardingForEmployee } from '../onboarding-utils.mjs';
 
 const router = Router();
@@ -38,11 +39,11 @@ const EMPLOYEE_SELECT = `
   LEFT JOIN employees m ON m.id = e.reporting_manager_id
 `;
 
-// Photos can be 1 MB each, so lists leave them out.
+// Photos can be 1 MB each, so lists leave them out. Bank and tax numbers are only on the person's own page.
 const LIST_COLUMNS = db
   .prepare('PRAGMA table_info(employees)')
   .all()
-  .filter((column) => column.name !== 'photo')
+  .filter((column) => column.name !== 'photo' && !PAY_DETAIL_FIELDS.includes(column.name))
   .map((column) => `e.${column.name}`)
   .join(', ');
 const EMPLOYEE_LIST_SELECT = EMPLOYEE_SELECT.replace('e.*', `${LIST_COLUMNS}, e.photo IS NOT NULL AS has_photo`);
@@ -85,7 +86,9 @@ function validateEmployee(body, existing = null) {
   // Left out: keep the current setting, or work it out from the salary for a new employee.
   data.eps_enabled = toFlag(body.eps_enabled, existing ? existing.eps_enabled : Number(pensionEligible(data.monthly_salary)));
 
-  const errors = [];
+  Object.assign(data, readPayDetails(body, existing));
+
+  const errors = checkPayDetails(data);
   if (!data.first_name) errors.push('First name is required.');
   if (!data.last_name) errors.push('Last name is required.');
   if (!data.email) errors.push('Email is required.');
@@ -124,6 +127,8 @@ function validateEmployee(body, existing = null) {
   return { data, errors };
 }
 
+const UNIQUE_NUMBERS = [['pan', 'PAN'], ['uan', 'UAN'], ['esi_number', 'ESI number']];
+
 /** Whether an employee is somewhere below `managerId` in the reporting line. */
 function reportsTo(employeeId, managerId) {
   // UNION (not UNION ALL) also ends the walk if older data already contains a loop.
@@ -144,6 +149,11 @@ function extraChecks(data, selfId = null) {
   if (data.department_id) {
     const dept = db.prepare('SELECT id FROM departments WHERE id = ?').get(data.department_id);
     if (!dept) errors.push('Selected department does not exist.');
+  }
+  for (const [field, label] of UNIQUE_NUMBERS) {
+    if (data[field] && db.prepare(`SELECT 1 AS x FROM employees WHERE ${field} = ? AND id != ?`).get(data[field], selfId ?? 0)) {
+      errors.push(`Another employee already has this ${label}.`);
+    }
   }
   if (data.reporting_manager_id) {
     if (selfId && data.reporting_manager_id === selfId) {
@@ -237,6 +247,12 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
   const existingEmails = new Set(
     db.prepare('SELECT lower(email) AS email FROM employees').all().map((r) => r.email)
   );
+  const taken = Object.fromEntries(
+    UNIQUE_NUMBERS.map(([field]) => [
+      field,
+      new Set(db.prepare(`SELECT ${field} AS value FROM employees WHERE ${field} != ''`).all().map((r) => r.value))
+    ])
+  );
   const errors = [];
   const valid = [];
 
@@ -275,6 +291,12 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
       errors.push({ row: rowNumber, email: data.email, message: 'An employee with this email already exists.' });
       return;
     }
+    const repeated = UNIQUE_NUMBERS.find(([field]) => data[field] && taken[field].has(data[field]));
+    if (repeated) {
+      errors.push({ row: rowNumber, email: data.email, message: `Another employee already has this ${repeated[1]}.` });
+      return;
+    }
+    for (const [field] of UNIQUE_NUMBERS) if (data[field]) taken[field].add(data[field]);
     existingEmails.add(data.email);
     valid.push(data);
   });
@@ -284,8 +306,8 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
     `INSERT INTO employees
       (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
        designation, joining_date, employment_type, status, monthly_salary,
-       exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled, eps_enabled)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled, eps_enabled, ${PAY_DETAIL_FIELDS.join(', ')})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   if (valid.length > 0) {
@@ -313,7 +335,8 @@ router.post('/import', requireRole('admin', 'hr'), express.json({ limit: '10mb' 
           data.pf_enabled,
           data.esi_enabled,
           data.pt_enabled,
-          data.eps_enabled
+          data.eps_enabled,
+          ...PAY_DETAIL_FIELDS.map((field) => data[field])
         );
         createOnboardingForEmployee(Number(result.lastInsertRowid), data.joining_date);
         created += 1;
@@ -398,8 +421,8 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
           (employee_code, first_name, last_name, email, phone, dob, gender, address, department_id,
            designation, joining_date, employment_type, status, monthly_salary, reporting_manager_id,
            probation_end_date, confirmation_date, exit_date, exit_reason, pf_enabled, esi_enabled, pt_enabled,
-           eps_enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           eps_enabled, ${PAY_DETAIL_FIELDS.join(', ')})
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         code,
@@ -424,7 +447,8 @@ router.post('/', requireRole('admin', 'hr'), (req, res) => {
         data.pf_enabled,
         data.esi_enabled,
         data.pt_enabled,
-        data.eps_enabled
+        data.eps_enabled,
+        ...PAY_DETAIL_FIELDS.map((field) => data[field])
       );
     const id = Number(result.lastInsertRowid);
 
@@ -478,7 +502,9 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
 
   // Owner decision Q1: nobody changes their own salary/statutory flags; pay changes for
   // HR/administrator employees require a company owner.
+  const detailsChanged = PAY_DETAIL_FIELDS.filter((field) => existing[field] !== data[field]);
   const payFieldsChanged =
+    detailsChanged.length > 0 ||
     Number(existing.monthly_salary) !== Number(data.monthly_salary) ||
     Number(existing.pf_enabled) !== Number(data.pf_enabled) ||
     Number(existing.esi_enabled) !== Number(data.esi_enabled) ||
@@ -486,11 +512,11 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
     Number(existing.eps_enabled) !== Number(data.eps_enabled);
   if (payFieldsChanged) {
     if (req.user.employeeId != null && req.user.employeeId === id && !isSoleActiveOwner(req.user)) {
-      return res.status(403).json({ error: 'You cannot change your own salary or statutory settings.' });
+      return res.status(403).json({ error: 'You cannot change your own salary, bank or statutory details.' });
     }
     if (linked && ['admin', 'hr'].includes(linked.role) && !req.user.isOwner) {
       return res.status(403).json({
-        error: 'Salary and statutory changes for HR and administrators can only be made by a company owner.'
+        error: 'Salary, bank and statutory changes for HR and administrators can only be made by a company owner.'
       });
     }
   }
@@ -545,7 +571,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
         department_id = ?, designation = ?, joining_date = ?, employment_type = ?, status = ?,
         monthly_salary = ?, reporting_manager_id = ?, probation_end_date = ?, confirmation_date = ?,
         exit_date = ?, exit_reason = ?, pf_enabled = ?, esi_enabled = ?, pt_enabled = ?,
-        eps_enabled = ?, updated_at = ?
+        eps_enabled = ?, ${PAY_DETAIL_FIELDS.map((field) => `${field} = ?`).join(', ')}, updated_at = ?
        WHERE id = ?`
     ).run(
       data.first_name,
@@ -570,6 +596,7 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
       data.esi_enabled,
       data.pt_enabled,
       data.eps_enabled,
+      ...PAY_DETAIL_FIELDS.map((field) => data[field]),
       nowStamp(),
       id
     );
@@ -593,6 +620,22 @@ router.put('/:id', requireRole('admin', 'hr'), (req, res) => {
   if (existing.status !== data.status) changes.push(`status ${existing.status} → ${data.status}`);
   if (Number(existing.monthly_salary) !== Number(data.monthly_salary)) changes.push('salary updated');
   if (existing.department_id !== data.department_id) changes.push('department changed');
+  const accountChanged = detailsChanged.includes('bank_account') || detailsChanged.includes('bank_ifsc');
+  if (accountChanged) {
+    const ending = (account) => (account ? `ending ${account.slice(-4)}` : 'none');
+    changes.push(`bank account ${ending(existing.bank_account)} → ${ending(data.bank_account)}`);
+    // Told to the person paid, so a changed account never goes unnoticed.
+    if (linked) {
+      notifyUsers([linked.id], {
+        title: 'Salary bank account changed',
+        body: `${data.bank_account ? `Your salary will go to the account ending ${data.bank_account.slice(-4)}.` : 'Your salary account was removed.'} If you did not ask for this, tell a company owner.`,
+        type: 'payroll',
+        link: '/profile'
+      });
+    }
+  }
+  const numbersChanged = detailsChanged.filter((field) => !field.startsWith('bank_'));
+  if (numbersChanged.length) changes.push(`${numbersChanged.join(', ').replace('_number', '').toUpperCase()} changed`);
   logAudit(
     req,
     'updated employee',

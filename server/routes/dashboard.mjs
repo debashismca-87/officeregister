@@ -2,13 +2,11 @@ import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired } from '../auth.mjs';
 import { isWorkingDay } from '../calendar.mjs';
+import { enrichAttendanceRecord, isLateOn, isWeeklyOff } from '../settings.mjs';
 import { getLeaveBalances } from '../leave-utils.mjs';
 import { getOnboardingWithTasks } from '../onboarding-utils.mjs';
 import {
-  LATE_AFTER,
   addDays,
-  enrichAttendanceRecord,
-  isWeekend,
   monthBounds,
   monthOf,
   round2,
@@ -81,7 +79,7 @@ function managerDashboard(res) {
   const trendDays = [];
   let cursor = today;
   while (trendDays.length < 7) {
-    if (!isWeekend(cursor)) trendDays.unshift(cursor);
+    if (!isWeeklyOff(cursor)) trendDays.unshift(cursor);
     cursor = addDays(cursor, -1);
   }
   const trendRows = db
@@ -184,7 +182,7 @@ function managerDashboard(res) {
     } else if (rec.status === 'Leave') {
       type = 'On leave';
       exceptionCounts.onLeave += 1;
-    } else if (rec.check_in && rec.check_in > LATE_AFTER) {
+    } else if (isLateOn(today, rec.check_in)) {
       type = 'Late';
       exceptionCounts.late += 1;
     }

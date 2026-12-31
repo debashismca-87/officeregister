@@ -10,9 +10,9 @@ PF and ESI are due on "wages", which since 21 November 2025 means everything pai
 
 The owner confirmed on 30 December 2026 that the portal's 10% allowance is HRA or conveyance (Q12). So PF and ESI are worked out on basic alone. Professional tax still counts the allowance.
 
-- **How it is split (Q13):** HRA 8% of basic, conveyance 2%. Payslips name both. No law fixes this split. Many Indian companies pay HRA of 40% or 50% of basic, because the income tax exemption limits use those rates; the portal keeps the total at 10% so that nobody's pay changes. The rates are `ALLOWANCE_RATE` and `HRA_PART` in `server/statutory.mjs`.
+- **How it is split (Q13):** HRA 8% of basic, conveyance 2%. Payslips name both. No law fixes this split. Many Indian companies pay HRA of 40% or 50% of basic, because the income tax exemption limits use those rates; the portal keeps the total at 10% so that nobody's pay changes. Owners change the rates on the Settings page, from a chosen month.
 - **Keep proof.** Salary agreements should name HRA and conveyance too. An allowance with any other name counts as wages, and PF would then be underpaid.
-- **The half rule.** If allowances and other excluded pay come to more than half of the total, the law adds the excess back to wages. The default 10% never reaches that. If HR raises an allowance above basic on a payslip, HR must correct PF and ESI by hand.
+- **The half rule.** If allowances and other excluded pay come to more than half of the total, the law adds the excess back to wages. The default 10% never reaches that, and Settings refuses rates above 100%. If HR raises an allowance above basic on a payslip, HR must correct PF and ESI by hand.
 - **To change it:** `statutoryWages` in `server/statutory.mjs`, and `pensionByDefault` in `client/src/pages/EmployeeForm.jsx`.
 
 ## Provident fund
@@ -50,7 +50,17 @@ West Bengal slab from 1 October 2026, Notification 1607-F.T. dated 16 September 
 
 The Payroll page shows the month's totals: what was taken from staff, what the company adds, and the total. PF and ESI are due by the 15th of the next month. The page gives no professional tax due date, because none was confirmed.
 
-The portal does not create the EPFO return (ECR) or the ESIC return, and does not pay anything.
+The portal does not pay or file anything. **Payroll → Bank and return files** makes the files below. None has been tried on the real EPFO, ESIC or bank sites, so have an accountant check the first ones.
+
+| File | Layout | Source |
+|---|---|---|
+| PF (ECR 2.0, .txt) | 11 fields separated by `#~#`: UAN, name, gross, EPF, EPS and EDLI wages, employee share, EPS, the rest of the employer share, days without pay, refund | [EPFO file structure](https://epfindia.gov.in/site_docs/PDFs/OnlineECR_PDFs/ECR_ForEmployers_FileStructure.pdf), [ECR 2.0](https://www.epfindia.gov.in:443/site_docs/PDFs/EPFOUnifiedPortal/Introduction_ECR2.0.pdf), [revamped ECR](https://www.epfindia.gov.in/site_en/revamped_ecr.php), [the 11 columns](https://discover.oreateai.com/discover/epfo-ecr-file-format-complete-11column-structure-and-text-file-creation-guide) |
+| ESI (.csv) | ESI number, name, days, wages, reason and last day for zero days. Paste into the template from the ESIC site | [ESIC guide](https://shmch.delhi.gov.in/sites/default/files/inline-files/esic_2.pdf), [sample](https://docs.pockethrms.com/report-generation/esi-return-file) |
+| Bank (.csv) | Name, account, IFSC, amount, NEFT, remarks. Each bank has its own sheet, so match the columns | none: no common layout |
+
+## Leave carried forward
+
+Up to 30 unused earned days carry forward by default. The labour codes set 30 days for workers, and days above that may have to be paid out ([Business Standard](https://business-standard.com/economy/news/under-new-labour-laws-unused-leaves-beyond-30-will-be-paid-for-by-employer-123090800275_1.html)). The portal does not calculate that payment.
 
 ## What HR enters by hand
 

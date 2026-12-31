@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { CheckCheck, Download, Lock, LockOpen, Pencil, Plus, Printer, Trash2, Wallet } from 'lucide-react';
+import { CheckCheck, Download, FileText, Lock, LockOpen, Pencil, Plus, Printer, Trash2, Wallet } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
 import MonthPicker from '../components/MonthPicker.jsx';
 import CardTable from '../components/CardTable.jsx';
+import PayrollFilesModal from '../components/PayrollFilesModal.jsx';
 import {
   Alert,
   Avatar,
@@ -38,7 +39,7 @@ export default function Payroll() {
 }
 
 function PayrollRegister() {
-  const { user } = useAuth();
+  const { user, payRates } = useAuth();
   const toast = useToast();
   const [month, setMonth] = useState(currentMonth());
   const [loaded, setLoaded] = useState(null);
@@ -48,6 +49,7 @@ function PayrollRegister() {
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
+  const [filesOpen, setFilesOpen] = useState(false);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -309,6 +311,11 @@ function PayrollRegister() {
             <button type="button" className="btn btn-secondary" onClick={exportCsv} disabled={!hasRows}>
               <Download size={16} aria-hidden="true" /> Export CSV
             </button>
+            {hasRows ? (
+              <button type="button" className="btn btn-secondary" onClick={() => setFilesOpen(true)}>
+                <FileText size={16} aria-hidden="true" /> Bank and return files
+              </button>
+            ) : null}
             {data && hasRows && !locked ? (
               <button
                 type="button"
@@ -502,6 +509,8 @@ function PayrollRegister() {
         </>
       ) : null}
 
+      {filesOpen ? <PayrollFilesModal month={month} onClose={() => setFilesOpen(false)} /> : null}
+
       <Modal
         open={generateOpen}
         title={`Generate payroll · ${formatMonth(month)}`}
@@ -531,7 +540,7 @@ function PayrollRegister() {
         <ul className="modal-list">
           <li>Basic salary is the monthly salary, by calendar days for anyone who joins or leaves during the month.</li>
           <li>Approved unpaid leave and days marked Absent are deducted. Unmarked days are not.</li>
-          <li>Allowances default to 10% of basic salary (HRA 8%, conveyance 2%); bonus and arrears start at zero.</li>
+          <li>Allowances default to HRA {payRates?.hra ?? 8}% and conveyance {payRates?.conveyance ?? 2}% of basic salary, unless Settings has another rate for this month; bonus and arrears start at zero.</li>
           <li>PF defaults to 12% of basic, up to ₹25,000 (₹15,000 before October 2026). ESI is 0.75% of basic, rounded up, when enabled and the full monthly basic is up to ₹21,000; after a raise it continues until the contribution period ends. Allowances are HRA or conveyance, so PF and ESI leave them out. Professional tax counts them and follows the West Bengal slab.</li>
           <li>The company's own PF and ESI shares are worked out too. They are not taken from anyone's pay.</li>
           <li>Everything can be adjusted per payslip before marking it processed or paid.</li>
@@ -571,6 +580,7 @@ function PayrollRegister() {
         <PayrollEditModal
           key={editing.id}
           row={editing}
+          company={data?.company}
           monthLocked={locked}
           canManage={canManageRow(editing)}
           onClose={() => setEditing(null)}
@@ -693,7 +703,7 @@ function PayBasis({ slip }) {
   );
 }
 
-function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
+function PayrollEditModal({ row, company, monthLocked, canManage, onClose, onSaved }) {
   const toast = useToast();
   const lockedRow = row.status === 'Paid';
   const readOnly = lockedRow || monthLocked;
@@ -711,6 +721,7 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
   });
   const [status, setStatus] = useState(row.status);
   const [notes, setNotes] = useState(row.notes || '');
+  const [printing, setPrinting] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -777,6 +788,9 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
     }
   }
 
+  // The same payslip the employee sees, not the editing form.
+  if (printing) return <PayslipModal slip={row} employee={row} company={company} onClose={() => setPrinting(false)} />;
+
   return (
     <Modal
       open
@@ -788,7 +802,7 @@ function PayrollEditModal({ row, monthLocked, canManage, onClose, onSaved }) {
       footer={
         <>
           {lockedRow ? (
-            <button type="button" className="btn btn-secondary" onClick={() => window.print()}>
+            <button type="button" className="btn btn-secondary" onClick={() => setPrinting(true)}>
               <Printer size={16} aria-hidden="true" /> Print payslip
             </button>
           ) : null}
@@ -1042,6 +1056,7 @@ function MyPayslips() {
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [viewing, setViewing] = useState(null);
+  const [papers, setPapers] = useState({});
 
   useEffect(() => {
     let active = true;
@@ -1049,7 +1064,9 @@ function MyPayslips() {
     setError('');
     api('/payroll/mine')
       .then((res) => {
-        if (active) setItems(res.items);
+        if (!active) return;
+        setItems(res.items);
+        setPapers({ company: res.company, person: res.person });
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -1128,13 +1145,13 @@ function MyPayslips() {
       )}
 
       {viewing ? (
-        <PayslipModal slip={viewing} employee={employee} onClose={() => setViewing(null)} />
+        <PayslipModal slip={viewing} employee={{ ...employee, ...papers.person }} company={papers.company} onClose={() => setViewing(null)} />
       ) : null}
     </>
   );
 }
 
-function PayslipModal({ slip, employee, onClose }) {
+function PayslipModal({ slip, employee, company, onClose }) {
   const totalEarnings = Number(slip.basic_salary) + Number(slip.allowances) + Number(slip.bonus) + Number(slip.arrears);
   return (
     <Modal
@@ -1155,9 +1172,17 @@ function PayslipModal({ slip, employee, onClose }) {
     >
       <div className="slip payslip-print">
         <div className="slip-head">
-          <div>
-            <p className="slip-company">Chakraborty Enterprise</p>
-            <p className="field-hint">Kolkata, West Bengal, India</p>
+          <div className="slip-brand">
+            {company?.logo ? <img src={company.logo} alt="" className="slip-logo" /> : null}
+            <div>
+              <p className="slip-company">{company?.name}</p>
+              <p className="field-hint">{company?.address}</p>
+              {company?.pf_code || company?.esi_code ? (
+                <p className="field-hint">
+                  {[company.pf_code && `PF code ${company.pf_code}`, company.esi_code && `ESI code ${company.esi_code}`].filter(Boolean).join(' · ')}
+                </p>
+              ) : null}
+            </div>
           </div>
           <StatusBadge status={slip.status} />
         </div>
@@ -1181,6 +1206,14 @@ function PayslipModal({ slip, employee, onClose }) {
             <dt>Department</dt>
             <dd>{employee?.department_name || '—'}</dd>
           </div>
+          {[['PAN', employee?.pan], ['UAN', employee?.uan], ['ESI number', employee?.esi_number]].map(([label, value]) =>
+            value ? (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ) : null
+          )}
         </dl>
 
         <div className="slip-table">
@@ -1258,7 +1291,7 @@ function PayslipModal({ slip, employee, onClose }) {
         </div>
 
         <PayBasis slip={slip} />
-        {slip.payment_date ? <p className="field-hint">Paid on {formatDate(slip.payment_date)}.</p> : null}
+        {slip.payment_date ? <p className="field-hint">Paid on {formatDate(slip.payment_date)}{slip.paid_to ? ` to the account ending ${slip.paid_to}` : ''}.</p> : null}
         {slip.processed_at ? (
           <p className="field-hint">Processed on {formatDate(String(slip.processed_at).slice(0, 10))}.</p>
         ) : null}

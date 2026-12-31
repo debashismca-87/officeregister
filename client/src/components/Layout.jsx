@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Settings as SettingsIcon,
   ShieldCheck,
   UserRound,
   Users as UsersIcon,
@@ -22,7 +23,7 @@ import { roleLabel } from '../format.js';
 import NotificationBell from './NotificationBell.jsx';
 import CommandPalette from './CommandPalette.jsx';
 
-function buildNav(role, employmentAccess) {
+function buildNav({ role, employmentAccess, isOwner }) {
   // N6: exited staff (any prior role) only see Payslips and Profile.
   if (employmentAccess === 'alumni') {
     return [
@@ -53,6 +54,7 @@ function buildNav(role, employmentAccess) {
   if (role === 'admin') {
     items.push({ to: '/users', label: 'Portal users', icon: ShieldCheck });
   }
+  if (isOwner) items.push({ to: '/settings', label: 'Settings', icon: SettingsIcon });
   items.push({ to: '/profile', label: 'Profile', icon: UserRound });
   return items;
 }
@@ -85,7 +87,7 @@ export default function Layout() {
   }, [open]);
 
   const isAlumni = user.employmentAccess === 'alumni';
-  const navItems = buildNav(user.role, user.employmentAccess);
+  const navItems = buildNav(user);
   const barItems = navItems.length > 5 ? navItems.filter((item) => BAR_PATHS.includes(item.to)) : navItems;
   const firstName = employee?.first_name || user.name.split(' ')[0];
   const lastName = employee?.last_name || user.name.split(' ').slice(1).join(' ');

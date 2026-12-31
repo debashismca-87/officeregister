@@ -27,7 +27,9 @@ import {
   formatMonth,
   formatWeekday,
   isEmployedOn,
-  todayStr
+  todayStr,
+  isWeeklyOff,
+  workRuleOn
 } from '../format.js';
 
 const SHORT = { Present: 'P', WFH: 'W', 'Half Day': 'H', Leave: 'L', Absent: 'A' };
@@ -125,10 +127,9 @@ function AttendanceRegister() {
     const list = [];
     for (let d = 1; d <= total; d += 1) {
       const date = `${month}-${String(d).padStart(2, '0')}`;
-      const dayOfWeek = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, d).getDay();
-      list.push({
+            list.push({
         date,
-        weekend: dayOfWeek === 0 || dayOfWeek === 6,
+        weekend: isWeeklyOff(`${month}-${String(d).padStart(2, '0')}`),
         future: date > today,
         isToday: date === today
       });
@@ -151,7 +152,7 @@ function AttendanceRegister() {
     <>
       <PageHeader
         title="Attendance"
-        subtitle="Monthly attendance register. Select a cell to mark or correct an entry. Late after 09:45, overtime after 18:30."
+        subtitle={`Monthly attendance register. Select a cell to mark or correct an entry. Late after ${workRuleOn(todayStr()).late_after}, overtime after ${workRuleOn(todayStr()).overtime_after}.`}
         actions={<MonthPicker month={month} onChange={setMonth} label="Attendance month" />}
       />
 
@@ -395,7 +396,7 @@ function AttendanceModal({ cell, onClose, onSaved }) {
               ))}
             </select>
           </Field>
-          <Field label="Check in" htmlFor="att-in" hint="Times after 09:45 count as late.">
+          <Field label="Check in" htmlFor="att-in" hint={`Times after ${workRuleOn(date).late_after} count as late.`}>
             <input
               id="att-in"
               className="input"
@@ -404,7 +405,7 @@ function AttendanceModal({ cell, onClose, onSaved }) {
               onChange={(event) => setCheckIn(event.target.value)}
             />
           </Field>
-          <Field label="Check out" htmlFor="att-out" hint="Time after 18:30 counts as overtime.">
+          <Field label="Check out" htmlFor="att-out" hint={`Time after ${workRuleOn(date).overtime_after} counts as overtime.`}>
             <input
               id="att-out"
               className="input"
@@ -527,7 +528,7 @@ function MyAttendance() {
                   </li>
                 </ul>
                 <p className="field-hint" style={{ marginTop: 12 }}>
-                  Late after 09:45 and overtime after 18:30 are counted per marked day.
+                  Late after {workRuleOn(todayStr()).late_after} and overtime after {workRuleOn(todayStr()).overtime_after} are counted per marked day.
                 </p>
               </div>
             </section>

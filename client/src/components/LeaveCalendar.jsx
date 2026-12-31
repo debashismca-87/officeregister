@@ -7,6 +7,7 @@ import {
   currentMonth,
   formatLongDate,
   formatWeekday,
+  isWeeklyOff,
   shortMonthName,
   toLocalDate,
   todayStr
@@ -24,7 +25,7 @@ function buildGrid(month) {
     cells.push({
       date,
       inMonth: date.slice(0, 7) === month,
-      weekend: [0, 6].includes(toLocalDate(date).getDay()),
+      weekend: isWeeklyOff(date),
       isToday: date === todayStr()
     });
   }

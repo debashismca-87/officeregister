@@ -29,7 +29,8 @@ const ENTITY_OPTIONS = [
   'Document',
   'Holiday',
   'Department',
-  'User'
+  'User',
+  'Settings'
 ];
 
 function useAsyncData(loader, deps) {
@@ -468,8 +469,7 @@ function LeaveReport() {
           ))}
         </select>
         <span className="panel-caption">
-          Approved leave days per type. Annual entitlement: Casual 12, Sick 10, Earned 15; Comp Off and Unpaid are
-          uncapped.
+          Approved leave days per type. Each person's balance is on their employee page.
         </span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={exportCsv}>
           <Download size={14} aria-hidden="true" /> Export CSV

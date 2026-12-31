@@ -1,13 +1,13 @@
 import { hashPassword } from './auth.mjs';
 import {
   addDays,
-  isWeekend,
   monthBounds,
   monthOf,
   round2,
   todayStr
 } from './util.mjs';
 import { isWorkingDay, workingDaysInRange } from './calendar.mjs';
+import { isWeeklyOff } from './settings.mjs';
 import { ONBOARDING_TEMPLATE } from './onboarding-utils.mjs';
 import {
   defaultAllowances,
@@ -114,6 +114,8 @@ export function resetAll(db) {
     'notifications',
     'audit_log',
     'payroll_locks',
+    'settings',
+    'leave_adjustments',
     'holidays',
     'payroll',
     'leave_requests',
@@ -367,7 +369,7 @@ export function seedAll(db) {
       if (emp.status === 'Resigned') continue;
 
       for (const dateStr of allDates) {
-        if (isWeekend(dateStr)) continue;
+        if (isWeeklyOff(dateStr)) continue;
         if (dateStr < emp.joining_date) continue;
 
         const leave = leaveDateMap.get(emp.id)?.get(dateStr);

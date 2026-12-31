@@ -204,6 +204,7 @@ Validation rules:
 - Statutory flags accept true/false, yes/no, y/n or 1/0 in any case; blank uses the default; anything else is a 400 (or a row error on import).
 - `pf_enabled` defaults on (1); `esi_enabled` defaults off (0); `pt_enabled` defaults on (1). `eps_enabled` (pension) is worked out from the salary when omitted, and kept as it is on update.
 - Lists (employees, leave, payroll, onboarding) return `has_photo` (1 or 0) and never the photo itself.
+- `bank_name`, `bank_account`, `bank_ifsc`, `pan`, `uan`, `esi_number` are optional; on update, one that is left out keeps its value.
 - `reporting_manager_id` is refused when that person already reports to this employee.
 - `email` unique across employees (case-insensitive) → 409.
 - `exit_date` is refused (400) unless status is `Resigned`, or when it is before `joining_date`.
@@ -239,6 +240,7 @@ Otherwise: transaction deletes the linked `users` row, then the employee (FK cas
 
 Access: Manager. Body: `{ "rows": [{ "first_name": "...", "last_name": "...", "email": "...", "department": "ENG", "designation": "...", "joining_date": "2027-01-04", "employment_type": "Full-time", "status": "Active", "exit_date": "", "exit_reason": "", "monthly_salary": 48000, "phone": "", "gender": "", "dob": "", "address": "" }, ...] }`
 
+- The six bank and statutory fields are optional columns.
 - Max 500 rows. Each row validated like create; `department` matched case-insensitively against department name, code, or numeric id.
 - **N4:** `status: "Resigned"` rows must include `exit_date` (otherwise skipped with that error); `exit_date`/`exit_reason` are persisted on inserted rows.
 - Row numbers in `errors` are CSV line numbers (`row = index + 2`).
@@ -281,9 +283,21 @@ Mounted at `/api`:
 
 ---
 
+## Settings (company owners)
+
+| Request | What it does |
+|---|---|
+| `GET /settings` | `{ company, leave_start, rules: { work, leave, pay } }`; each rule is a list of `{ from, value }`, newest first |
+| `PUT /settings/company` | `{ name, address, pf_code, esi_code, logo }`; logo is a PNG or JPG data URL of 400,000 characters at most, or null |
+| `PUT /settings/leave-start` | `{ year }` |
+| `POST /settings/rules/:name` | `work`, `leave` or `pay` values plus `effective_from`; the response adds `leave_updated` |
+| `DELETE /settings/rules/:name/:from` | Removes a version that has not started (409 otherwise) |
+
+Values are described in [business rules](./business-rules.md). Others get 403. `GET /auth/me` returns `rules.work` to everyone, and `rules.pay` to managers.
+
 ## Attendance
 
-**Enriched record fields** (returned by `GET /attendance`, `/today`, check-in/out, mark): all `attendance` columns + `late` (boolean: `check_in > '09:45'`) + `overtime_minutes` (minutes past 18:30, or 0).
+**Enriched record fields** (returned by `GET /attendance`, `/today`, check-in/out, mark): all `attendance` columns + `late` (boolean) + `overtime_minutes`, by the `work` rule of that date.
 
 ### `GET /attendance?month=YYYY-MM&employeeId=`
 
@@ -329,7 +343,13 @@ Item: `leave_requests` row + `first_name, last_name, employee_code, designation,
 
 - Employees: own balances; managers: `employeeId` required (400 without).
 - `year` defaults to the current year.
-Response: `{ year, employeeId, balances: [{ type, entitlement, used, pending, remaining, available }] }` — one entry per type (Casual 12, Sick 10, Earned 15, Comp Off null, Unpaid null). For uncapped types `entitlement/remaining/available` are `null`.
+Response: `{ year, employeeId, balances: [{ type, entitlement, yearly, carried, adjusted, used, pending, remaining, available }] }` — one entry per type. `entitlement` = `yearly + carried + adjusted`. For Unpaid, `entitlement/remaining/available` are `null`.
+
+### `/leaves/adjustments` — Manager
+
+- `GET ?employeeId=` → `{ items }`.
+- `POST { employee_id, leave_type, year, days, reason }` → 201 `{ balances }`. `year` within one year of now; `days` in halves, negative to take away.
+- `DELETE /leaves/adjustments/:id`.
 
 ### `POST /leaves`
 
@@ -384,18 +404,22 @@ Rows also have `monthly_salary`, `month_days`, `employed_days`, `unpaid_days`, `
 
 Rows and `totals` also have `hra` and `conveyance`, the two parts of `allowances` (null on payslips paid before they existed), and the company's shares: `employer_eps`, `employer_epf`, `employer_edli`, `employer_admin`, `employer_esi`. `PATCH /payroll/:id` accepts them. `deposits` has the amounts to pay in: `pf` (`members`, `employee`, `eps`, `epf`, `edli`, `admin`, `total`), `esi` (`employee`, `employer`, `total`), `professional_tax`, and `incomplete` (payslips with no company share recorded).
 
+### `GET /payroll/files?month=YYYY-MM` — Manager
+
+`{ month, bank, pf, esi }`, each `{ count, total, leftOut: [{ employee_id, name, reason }], notes, blocked }`. `GET /payroll/files/:kind?month=` (`bank`, `pf` or `esi`) downloads the file; 409 with the reason while blocked. Downloads are audited.
+
 ### `GET /payroll/preview?month=YYYY-MM` — Manager
 
 `{ month, toGenerate, monthComplete, unmarked: [{ employee_id, name, employee_code, days }] }`.
 
 ### `GET /payroll/mine`
 
-Own payslips ordered by month descending → `{ items }` (empty when unlinked).
+Own payslips ordered by month descending → `{ items, person: { pan, uan, esi_number }, company }` (`items` empty when unlinked).
 
 ### `POST /payroll/generate` — Manager
 
 Body: `{ "month": "2026-12" }`. 409 if the month is locked.
-Creates Draft rows (`INSERT OR IGNORE`) for everyone employed in the month, with `basic` reduced for part months and unpaid days (Q3, Q4): `allowances = round(10% of basic)`, statutory defaults from the employee's PF/ESI/PT flags, `bonus = arrears = tds = other = 0`, `deductions = pf + esi + pt`, `net = basic + allowances - deductions`.
+Creates Draft rows (`INSERT OR IGNORE`) for everyone employed in the month, with `basic` reduced for part months and unpaid days (Q3, Q4): `allowances` = HRA and conveyance at the month's `pay` rates, statutory defaults from the employee's PF/ESI/PT flags, `bonus = arrears = tds = other = 0`, `deductions = pf + esi + pt`, `net = basic + allowances - deductions`.
 Response: `{ month, created, skipped, message }`. Audit + no per-employee notification on generation.
 
 ### `PATCH /payroll/:id` — Manager

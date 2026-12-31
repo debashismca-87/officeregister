@@ -38,7 +38,7 @@ For the full token specification and visual preview, see:
 | `CommandPalette.jsx` | Ctrl/Cmd+K modal: search input, listbox with active-row highlight, arrow/Enter/Esc keyboard support, pages + quick actions + employees (managers) |
 | `Charts.jsx` | `DepartmentBars` (horizontal bars per dept color), `AttendanceTrend` (7-day stacked bars + legend + tooltips), `MonthlyBars` (12-month bars) |
 | `CheckInCard.jsx` | Today panel: status/late badges, in/out times, live elapsed timer (30s tick), check-in/out action, approved-leave state |
-| `LeaveBalances.jsx` | Balance rows with used (accent) + pending (light accent) bar; uncapped types show an informational hint |
+| `LeaveBalances.jsx` | Balance rows with used (accent) + pending (light accent) bar; Unpaid shows an informational hint |
 | `ApplyLeaveModal.jsx` | Shared apply form: optional Employee selector (on-behalf), leave types from balances or defaults, half-day toggle, holiday-aware day preview, server errors inline |
 | `LeaveCalendar.jsx` | Mon–Sun month grid with approved/pending leave chips, half-day ½, holiday labels + stripe, today ring, legend |
 | `MonthPicker.jsx` | Prev/next + month input used by Attendance, Leave calendar, Payroll, Reports |

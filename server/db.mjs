@@ -195,6 +195,24 @@ db.exec(`
     expires_at INTEGER NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS settings (
+    name TEXT NOT NULL,
+    effective_from TEXT NOT NULL DEFAULT '',
+    value TEXT NOT NULL,
+    PRIMARY KEY (name, effective_from)
+  );
+
+  CREATE TABLE IF NOT EXISTS leave_adjustments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    year INTEGER NOT NULL,
+    leave_type TEXT NOT NULL CHECK (leave_type IN ('Casual', 'Sick', 'Earned', 'Comp Off')),
+    days REAL NOT NULL,
+    reason TEXT NOT NULL,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS payroll_locks (
     month TEXT PRIMARY KEY,
     locked INTEGER NOT NULL DEFAULT 0,
@@ -309,6 +327,12 @@ if (ensureColumn('payroll', 'conveyance', 'REAL')) {
   }
 }
 
+// Where salary is paid, and the numbers its returns are filed under.
+export const PAY_DETAIL_FIELDS = ['bank_name', 'bank_account', 'bank_ifsc', 'pan', 'uan', 'esi_number'];
+for (const column of PAY_DETAIL_FIELDS) ensureColumn('employees', column, "TEXT NOT NULL DEFAULT ''");
+// The last digits of the account a payslip was paid to, kept as they were on the day.
+ensureColumn('payroll', 'paid_to', "TEXT NOT NULL DEFAULT ''");
+
 // N4: Resigned employees must have an exit date. Existing rows without one get a fixed stored
 // date (last-updated date, then joining date) instead of a window that renews from today.
 db.exec(`
@@ -319,6 +343,7 @@ db.exec(`
 
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance (date);
+  CREATE INDEX IF NOT EXISTS idx_leave_adjustments_employee ON leave_adjustments (employee_id);
   CREATE INDEX IF NOT EXISTS idx_leave_employee ON leave_requests (employee_id);
   CREATE INDEX IF NOT EXISTS idx_payroll_month ON payroll (month);
   CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, read);

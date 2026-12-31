@@ -175,13 +175,28 @@ export function toneFor(status) {
   return TONES[status] || 'neutral';
 }
 
-export function isWeekend(dateStr) {
+// Working hours and weekly days off, newest first, as the server sends them at sign-in. A company owner
+// can change them, and each version applies from its own date.
+let workRules = [{ from: '', late_after: '09:45', overtime_after: '18:30', weekly_off: [0, 6], saturdays: null }];
+
+export function setWorkRules(rules) {
+  if (rules?.length) workRules = rules;
+}
+
+export function workRuleOn(dateStr) {
+  return workRules.find((rule) => rule.from <= dateStr) || workRules[workRules.length - 1];
+}
+
+/** Same rule as isWeeklyOff in server/settings.mjs. */
+export function isWeeklyOff(dateStr) {
   const day = toLocalDate(dateStr)?.getDay();
-  return day === 0 || day === 6;
+  const { weekly_off: days, saturdays } = workRuleOn(dateStr);
+  if (!days.includes(day)) return false;
+  return day !== 6 || !saturdays || saturdays.includes(Math.ceil(Number(dateStr.slice(8, 10)) / 7));
 }
 
 export function isWorkingDayStr(dateStr, holidays = null) {
-  if (isWeekend(dateStr)) return false;
+  if (isWeeklyOff(dateStr)) return false;
   if (!holidays) return true;
   if (holidays instanceof Set) return !holidays.has(dateStr);
   if (Array.isArray(holidays)) return !holidays.includes(dateStr);
@@ -211,15 +226,6 @@ export function timeToMinutes(timeStr) {
   const [h, m] = String(timeStr).split(':').map(Number);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
   return h * 60 + m;
-}
-
-export function isLateTime(checkIn) {
-  return Boolean(checkIn) && String(checkIn) > '09:45';
-}
-
-export function overtimeMinutes(checkOut) {
-  if (!checkOut || String(checkOut) <= '18:30') return 0;
-  return Math.max(0, (timeToMinutes(checkOut) || 0) - (18 * 60 + 30));
 }
 
 export function minutesSinceTime(timeStr, nowDate = new Date()) {

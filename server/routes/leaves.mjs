@@ -1,14 +1,13 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
-import { approvalNote, getLeaveBalances, leaveDaysByYear } from '../leave-utils.mjs';
+import { approvalNote, getLeaveBalances, leaveDaysByYear, leaveShortage } from '../leave-utils.mjs';
 import {
   countWorkdaysWithHolidays,
   isWorkingDay,
   workingDaysInRange
 } from '../calendar.mjs';
 import {
-  LEAVE_ENTITLEMENTS,
   LEAVE_TYPES,
   LEAVE_YEAR_WINDOW,
   MAX_LEAVE_RANGE_DAYS,
@@ -185,19 +184,20 @@ router.post('/', (req, res) => {
       .json({ error: 'This employee already has a pending or approved leave request overlapping these dates.' });
   }
 
-  const entitlement = LEAVE_ENTITLEMENTS[leaveType];
-  if (entitlement !== null) {
-    // Q8: each year's days count against that year's balance.
-    const split = Object.entries(leaveDaysByYear({ start_date: startDate, end_date: endDate, days }));
-    for (const [year, needed] of split) {
-      const { available } = getLeaveBalances(employeeId, year).find((b) => b.type === leaveType);
-      if (available < needed) {
-        const label = needed === 0.5 ? '0.5 day' : `${needed} days`;
-        return res.status(400).json({
-          error: `Not enough ${leaveType.toLowerCase()} leave${split.length > 1 ? ` in ${year}` : ''}. ${available} day${available === 1 ? '' : 's'} available, ${label} requested.`
-        });
-      }
-    }
+  // Q8: each year's days count against that year's balance.
+  const split = leaveDaysByYear({ start_date: startDate, end_date: endDate, days });
+  const shortage = leaveShortage(employeeId, leaveType, split);
+  if (shortage) {
+    const { year, available, needed } = shortage;
+    const count = (n) => `${n} day${n === 0.5 || n === 1 ? '' : 's'}`;
+    const name = leaveType.toLowerCase();
+    const hint = leaveType === 'Comp Off' ? ' A comp off is earned by working on a day off or holiday; HR can add one.' : '';
+    return res.status(400).json({
+      error:
+        needed > 0
+          ? `Not enough ${name} leave${Object.keys(split).length > 1 ? ` in ${year}` : ''}. ${count(available)} available, ${count(needed)} requested.${hint}`
+          : `Not enough ${name} leave: these days were carried forward and are already used in ${year}.`
+    });
   }
 
   const result = db
@@ -224,6 +224,78 @@ router.post('/', (req, res) => {
   });
 
   res.status(201).json({ item });
+});
+
+// ---------- Corrections to a balance: leave taken before the portal, or a comp off HR grants ----------
+
+function adjustmentError(user, employeeId) {
+  if (user.employeeId != null && user.employeeId === employeeId && !isSoleActiveOwner(user)) {
+    return 'You cannot change your own leave balance.';
+  }
+  const target = db.prepare('SELECT role FROM users WHERE employee_id = ?').get(employeeId);
+  if (target && ['admin', 'hr'].includes(target.role) && !user.isOwner) {
+    return 'Leave balances of HR and administrators can only be changed by a company owner.';
+  }
+  return null;
+}
+
+router.get('/adjustments', requireRole('admin', 'hr'), (req, res) => {
+  const items = db
+    .prepare('SELECT * FROM leave_adjustments WHERE employee_id = ? ORDER BY year DESC, id DESC')
+    .all(Number(req.query.employeeId) || 0);
+  res.json({ items });
+});
+
+router.post('/adjustments', requireRole('admin', 'hr'), (req, res) => {
+  const body = req.body ?? {};
+  const employee = db.prepare('SELECT id, first_name, last_name FROM employees WHERE id = ?').get(Number(body.employee_id) || 0);
+  if (!employee) return res.status(404).json({ error: 'Employee not found.' });
+  const denied = adjustmentError(req.user, employee.id);
+  if (denied) return res.status(403).json({ error: denied });
+
+  const type = str(body.leave_type);
+  const year = Number(body.year);
+  const days = Number(body.days);
+  const reason = str(body.reason).slice(0, 300);
+  if (!LEAVE_TYPES.includes(type) || type === 'Unpaid') return res.status(400).json({ error: 'Choose a leave type with a balance.' });
+  if (!Number.isInteger(year) || Math.abs(year - Number(todayStr().slice(0, 4))) > 1) {
+    return res.status(400).json({ error: 'Choose last year, this year or next year.' });
+  }
+  if (!Number.isFinite(days) || days === 0 || Math.abs(days) > 365 || (days * 2) % 1 !== 0) {
+    return res.status(400).json({ error: 'Enter the days to add, or a minus number to take away, in whole or half days.' });
+  }
+  if (!reason) return res.status(400).json({ error: 'Add a short reason.' });
+
+  const result = db
+    .prepare(
+      `INSERT INTO leave_adjustments (employee_id, year, leave_type, days, reason, created_by_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(employee.id, year, type, days, reason, req.user.name, nowStamp());
+  const label = `${days > 0 ? '+' : ''}${days} ${type} · ${year}`;
+  logAudit(req, 'changed leave balance', 'Leave', Number(result.lastInsertRowid), `${employee.first_name} ${employee.last_name} · ${label} · ${reason}`);
+  notifyUsers([userForEmployee(employee.id)], {
+    title: 'Leave balance changed',
+    body: `${label}. ${reason}`,
+    type: 'leave',
+    link: '/leave'
+  });
+  res.status(201).json({ balances: getLeaveBalances(employee.id, todayStr().slice(0, 4)) });
+});
+
+router.delete('/adjustments/:id', requireRole('admin', 'hr'), (req, res) => {
+  const row = db
+    .prepare(
+      `SELECT a.*, e.first_name, e.last_name FROM leave_adjustments a
+       JOIN employees e ON e.id = a.employee_id WHERE a.id = ?`
+    )
+    .get(Number(req.params.id));
+  if (!row) return res.status(404).json({ error: 'Balance change not found.' });
+  const denied = adjustmentError(req.user, row.employee_id);
+  if (denied) return res.status(403).json({ error: denied });
+  db.prepare('DELETE FROM leave_adjustments WHERE id = ?').run(row.id);
+  logAudit(req, 'removed leave balance change', 'Leave', row.id, `${row.first_name} ${row.last_name} · ${row.days} ${row.leave_type} · ${row.year}`);
+  res.json({ message: 'Balance change removed.' });
 });
 
 router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
@@ -259,15 +331,12 @@ router.patch('/:id/review', requireRole('admin', 'hr'), (req, res) => {
     if (Number(leave.days) <= 0) {
       return res.status(400).json({ error: 'These dates are now company holidays, so no leave is needed. Reject the request.' });
     }
-    const entitlement = LEAVE_ENTITLEMENTS[leave.leave_type];
-    if (entitlement !== null) {
-      for (const [year, needed] of Object.entries(leaveDaysByYear(leave))) {
-        const balance = getLeaveBalances(leave.employee_id, year).find((b) => b.type === leave.leave_type);
-        if (balance.used + needed > entitlement) {
-          return res.status(400).json({
-            error: `Approving this request would exceed the employee's ${leave.leave_type.toLowerCase()} leave balance for ${year}.`
-          });
-        }
+    for (const [year, needed] of Object.entries(leaveDaysByYear(leave))) {
+      const { entitlement, used } = getLeaveBalances(leave.employee_id, year).find((b) => b.type === leave.leave_type);
+      if (entitlement !== null && used + needed > entitlement) {
+        return res.status(400).json({
+          error: `Approving this request would exceed the employee's ${leave.leave_type.toLowerCase()} leave balance for ${year}.${leave.leave_type === 'Comp Off' ? ' Add the comp off they earned on their employee page first.' : ''}`
+        });
       }
     }
   }

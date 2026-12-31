@@ -20,6 +20,7 @@ import auditRoutes from './routes/audit.mjs';
 import onboardingRoutes from './routes/onboarding.mjs';
 import documentRoutes from './routes/documents.mjs';
 import emailRoutes from './routes/email.mjs';
+import settingsRoutes from './routes/settings.mjs';
 import { finishMail } from './mail.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -77,6 +78,7 @@ const LARGE_BODY_ROUTES = [
   { method: 'POST', pattern: /^\/api\/employees\/import\/?$/ },
   { method: 'POST', pattern: /^\/api\/holidays\/import\/?$/ },
   { method: 'POST', pattern: /^\/api\/employees\/\d+\/documents\/?$/ },
+  { method: 'PUT', pattern: /^\/api\/settings\/company\/?$/ },
   { method: 'PATCH', pattern: /^\/api\/employees\/\d+\/photo\/?$/ }
 ];
 app.use((req, res, next) => {
@@ -111,6 +113,7 @@ app.use('/api/onboarding', onboardingRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/email', emailRoutes);
+app.use('/api/settings', settingsRoutes);
 app.use('/api', documentRoutes);
 
 app.use('/api', (req, res) => {

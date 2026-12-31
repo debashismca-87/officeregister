@@ -27,12 +27,27 @@ const EMPTY_FORM = {
   confirmation_date: '',
   exit_date: '',
   exit_reason: '',
+  bank_name: '',
+  bank_account: '',
+  bank_ifsc: '',
+  pan: '',
+  uan: '',
+  esi_number: '',
   pf_enabled: true,
   // null: work it out from the salary until someone chooses.
   eps_enabled: null,
   esi_enabled: false,
   pt_enabled: true
 };
+
+const PAY_DETAILS = [
+  ['bank_name', 'Bank name', 'State Bank of India'],
+  ['bank_account', 'Account number', '12345678901', 'Check it twice: salary goes to this account.'],
+  ['bank_ifsc', 'IFSC', 'SBIN0001234'],
+  ['pan', 'PAN', 'ABCDE1234F'],
+  ['uan', 'UAN (provident fund)', '100200300400', '12 digits, from the EPFO site.'],
+  ['esi_number', 'ESI number', '4100000001', '10 digits.']
+];
 
 /** Same rule as pensionEligible in server/statutory.mjs: basic within the PF limit. */
 const pensionByDefault = (salary) => Number(salary) <= 25000;
@@ -97,6 +112,12 @@ export default function EmployeeForm({ mode }) {
         confirmation_date: emp.confirmation_date || '',
         exit_date: emp.exit_date || '',
         exit_reason: emp.exit_reason || '',
+        bank_name: emp.bank_name || '',
+        bank_account: emp.bank_account || '',
+        bank_ifsc: emp.bank_ifsc || '',
+        pan: emp.pan || '',
+        uan: emp.uan || '',
+        esi_number: emp.esi_number || '',
         pf_enabled: Boolean(emp.pf_enabled),
         eps_enabled: Boolean(emp.eps_enabled),
         esi_enabled: Boolean(emp.esi_enabled),
@@ -193,10 +214,10 @@ export default function EmployeeForm({ mode }) {
   const payLocked = isEdit && (selfPayBlocked || (staffTarget && !user.isOwner));
   const payLockReason = selfPayBlocked
     ? user.isOwner
-      ? 'Another company owner must change your salary or statutory settings.'
-      : 'You cannot change your own salary or statutory settings.'
+      ? 'Another company owner must change your salary, bank or statutory details.'
+      : 'You cannot change your own salary, bank or statutory details.'
     : staffTarget
-      ? 'Only a company owner can change salary and statutory settings for HR and administrators.'
+      ? 'Only a company owner can change salary, bank and statutory details for HR and administrators.'
       : '';
 
   return (
@@ -495,6 +516,34 @@ export default function EmployeeForm({ mode }) {
                 </p>
               </div>
             </div>
+          </div>
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
+            <h2>Bank and statutory numbers</h2>
+          </div>
+          <div className="panel-body">
+            <div className="form-grid">
+              {PAY_DETAILS.map(([field, label, placeholder, hint]) => (
+                <Field key={field} label={label} htmlFor={field} hint={hint}>
+                  <input
+                    id={field}
+                    className="input"
+                    value={form[field]}
+                    onChange={update(field)}
+                    placeholder={placeholder}
+                    autoComplete="off"
+                    inputMode={/^\d+$/.test(placeholder) ? 'numeric' : undefined}
+                    maxLength={80}
+                    disabled={payLocked}
+                  />
+                </Field>
+              ))}
+            </div>
+            <p className="field-hint">
+              {payLocked ? payLockReason : 'Optional, but needed for the bank payment, PF and ESI files. Only HR, administrators and the employee can see these.'}
+            </p>
           </div>
         </section>
 

@@ -107,6 +107,23 @@ Sections:
 - **Delete holiday** asks for confirmation and notes that leave counts will treat the date as a working day again.
 - Effects of holidays across the app: excluded from all leave day counts (apply preview runs client-side with the holiday set, server is authoritative), half-day validation, approved-leave attendance marking, the team leave calendar (holiday label + stripe), and the dashboard's leave queue descriptions.
 
+### Settings
+
+`/settings`, company owners only.
+
+- **Company details on payslips:** name, address, PF and ESI codes, logo.
+- **Office hours and days off:** late time, overtime time, weekly days off, and which Saturdays.
+- **Leave:** days a year, most earned days carried forward, part-year leave for new staff, and the first year to count unused leave from.
+- **Allowances:** HRA and conveyance as a percentage of basic.
+- Each rule has a start date and a list of versions. A planned one can be removed.
+
+### Bank details, payroll files and balance corrections
+
+- **Employee form and page:** bank account, IFSC, PAN, UAN and ESI number. Staff see their own on **Profile**. The import accepts the same columns.
+- **Payroll → Bank and return files:** bank payment file, PF return (ECR) and ESI contribution sheet, with the people left out and why.
+- **Payslips** show the company details, PAN, UAN, ESI number and the last digits of the paid account.
+- **Employee page → Change balance:** HR corrects leave taken before the portal, or grants a comp off.
+
 ### Departments
 
 `/departments`
@@ -204,10 +221,10 @@ Sections:
 
 `/leave` as an employee.
 
-- **Leave balance panel** (same bars; includes Comp Off and Unpaid as uncapped).
+- **Leave balance panel** (same bars; Unpaid has no limit).
 - **My leave requests** table: type (+ Half day), dates, days, reason, status badge, reviewer/note, and **Cancel request** for Pending rows.
 - **Apply for leave** (header button, empty-state button, or `?apply=1` from the dashboard):
-  - Leave type select showing availability per type from balances (e.g. "Casual (12 available)", "Comp Off (no cap)"), start date, end date (disabled when half day is checked), **Half day (0.5 day)** checkbox (auto-sets end date = start date), live day note ("N working days will be counted. Weekends and holidays are excluded." or half-day guidance), and reason (≤ 500 chars).
+  - Leave type select showing availability per type from balances (e.g. "Casual (12 available)", "Unpaid (no cap)"), start date, end date (disabled when half day is checked), **Half day (0.5 day)** checkbox (auto-sets end date = start date), live day note ("N working days will be counted. Weekends and holidays are excluded." or half-day guidance), and reason (≤ 500 chars).
   - Submitting surfaces server errors inline (no working days, overlap, insufficient balance, half-day rules) and on success closes and refreshes the list.
 
 ### Payslips
@@ -260,10 +277,10 @@ Key actions are recorded with actor, action, entity type/id and a human-readable
 | Password minimum | 10 characters (new passwords) |
 | Login rate limit | 10 failed attempts per email + IP per 15 minutes; 100 failures per IP across accounts per 15 minutes (shared office friendly — N9) |
 | Content-Security-Policy | `default-src 'self'`, `img-src 'self' data: blob:`, `frame-ancestors 'none'`, `object-src 'none'` |
-| Leave entitlement / year | Casual 12, Sick 10, Earned 15; Comp Off & Unpaid uncapped |
+| Leave entitlement / year | Casual 12, Sick 10, Earned 15 (Settings); Comp Off by days worked on days off; Unpaid uncapped |
 | Leave request dates | within 2 years of the current year; span ≤ 366 calendar days |
-| Late arrival threshold | check-in after **09:45** |
-| Overtime threshold | check-out after **18:30** |
+| Late arrival threshold | check-in after **09:45** (Settings) |
+| Overtime threshold | check-out after **18:30** (Settings) |
 | PF default | 12% of basic up to ₹25,000 a month (₹15,000 before October 2026) |
 | ESI default | 0.75% of earned basic, rounded up, when enabled and the full month's basic is ≤ ₹21,000; continues to the end of the contribution period after a raise |
 | Professional tax default | West Bengal slab for the month: nil to ₹208 |

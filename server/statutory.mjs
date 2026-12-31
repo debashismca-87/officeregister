@@ -25,20 +25,21 @@ export const PF_MINIMUM_ADMIN_CHARGE = 500;
 const ESI_WAGE_LIMIT = 21000;
 const ESI_LOW_DAILY_WAGE = 176;
 
-const ALLOWANCE_RATE = 0.1;
-/** HRA's part of the allowance: 8% of basic, leaving 2% for conveyance (Q13). */
-const HRA_PART = 0.8;
+/** Allowances as a percentage of basic (Q13), unless a company owner has set others. */
+const DEFAULT_RATES = { hra: 8, conveyance: 2 };
 
 const paise = (amount) => Math.round(amount * 100) / 100;
 
 /** The entry in force for a payroll month (YYYY-MM); lists are newest first. */
 const inForce = (list, month) => list.find((entry) => month >= entry.from);
 
-export const defaultAllowances = (basic) => Math.round(basic * ALLOWANCE_RATE);
+export const defaultAllowances = (basic, { hra, conveyance } = DEFAULT_RATES) =>
+  Math.round(paise((basic * (hra + conveyance)) / 100));
 
 /** Splits an allowance into HRA and conveyance. The two always add up to it. */
-export function splitAllowances(total) {
-  const hra = Math.min(total, Math.round(total * HRA_PART));
+export function splitAllowances(total, rates = DEFAULT_RATES) {
+  const share = rates.hra + rates.conveyance;
+  const hra = share === 0 ? total : Math.min(total, Math.round(paise((total * rates.hra) / share)));
   return { hra, conveyance: paise(total - hra) };
 }
 
@@ -54,7 +55,8 @@ export function professionalTax(gross, month) {
   return slabs.find(([upTo]) => gross <= upTo)[1];
 }
 
-const pfWages = (wages, month) => Math.min(wages, inForce(PF_WAGE_LIMITS, month).limit);
+/** The part of someone's wages that provident fund is worked out on. */
+export const pfWages = (wages, month) => Math.min(wages, inForce(PF_WAGE_LIMITS, month).limit);
 
 /** Employee's provident fund share. */
 export function providentFund(wages, month) {

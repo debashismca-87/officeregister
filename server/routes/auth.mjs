@@ -9,10 +9,11 @@ import {
   isSoleActiveOwner
 } from '../auth.mjs';
 import { logAudit } from '../audit.mjs';
+import { payRates, versions } from '../settings.mjs';
 import { getEmploymentAccess } from '../access.mjs';
 import { mailEnabled } from '../mail.mjs';
 import { cancelLinks, sendPasswordChanged, sendPasswordReset, userForLink } from '../password-links.mjs';
-import { str } from '../util.mjs';
+import { monthOf, str, todayStr } from '../util.mjs';
 
 const router = Router();
 
@@ -172,7 +173,10 @@ router.get('/me', authRequired, (req, res) => {
         )
         .get(req.user.employeeId) ?? null;
   }
-  res.json({ user: req.user, employee });
+  // Working hours and days off by date, so the pages judge a day the way the server does.
+  const rules = { work: versions('work').map(({ from, value }) => ({ from, ...value })) };
+  if (req.user.role !== 'employee') rules.pay = payRates(monthOf(todayStr()));
+  res.json({ user: req.user, employee, rules });
 });
 
 router.post('/change-password', authRequired, (req, res) => {

@@ -1958,7 +1958,93 @@ dialog.modal-lg {
   grid-column: 1 / -1;
 }
 
+/* ---------- Settings, balance changes and payroll files ---------- */
+
+.plain-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.day-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding-top: 6px;
+}
+
+.logo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.logo-row input {
+  max-width: 100%;
+}
+
+.logo-preview,
+.slip-logo {
+  max-width: 120px;
+  max-height: 48px;
+  object-fit: contain;
+}
+
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plain-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.plain-list li + li,
+.file-block + .file-block {
+  border-top: 1px solid var(--line);
+}
+
+.file-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+}
+
+.file-block:first-child {
+  padding-top: 0;
+}
+
+.file-block h3 {
+  font-size: 14px;
+}
+
+.file-block-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.left-out {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 /* ---------- Payslip ---------- */
+
+.slip-brand {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
 
 .slip {
   display: flex;

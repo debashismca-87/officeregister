@@ -3,7 +3,7 @@ import { db } from '../db.mjs';
 import { authRequired, requireRole } from '../auth.mjs';
 import { HOLIDAY_TYPES, isDateStr, str } from '../util.mjs';
 import { logAudit } from '../audit.mjs';
-import { syncLeaveWithHoliday } from '../leave-utils.mjs';
+import { syncLeaveFrom } from '../leave-utils.mjs';
 
 const router = Router();
 router.use(authRequired);
@@ -14,7 +14,7 @@ function changeHolidays(dates, save) {
   try {
     const result = save();
     let leaveUpdated = 0;
-    for (const date of new Set(dates)) leaveUpdated += syncLeaveWithHoliday(date);
+    for (const date of new Set(dates)) leaveUpdated += syncLeaveFrom(date, date);
     db.exec('COMMIT');
     return { result, leaveUpdated };
   } catch (err) {

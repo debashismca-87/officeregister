@@ -4,6 +4,7 @@ import { api, apiDownload, saveBlob, setToken } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../toast.jsx';
 import { forgetPhotos } from '../photos.js';
+import PayDetails from '../components/PayDetails.jsx';
 import { Alert, Avatar, Badge, Field, PageHeader, StatusBadge } from '../ui.jsx';
 import { formatDate, roleLabel } from '../format.js';
 
@@ -18,6 +19,7 @@ export default function Profile() {
   const [documents, setDocuments] = useState(null);
   const [docError, setDocError] = useState('');
   const [downloadingId, setDownloadingId] = useState(null);
+  const [payDetails, setPayDetails] = useState(null);
 
   useEffect(() => {
     if (!employee) return undefined;
@@ -42,6 +44,18 @@ export default function Profile() {
     };
     // N9: re-fetch when the forced-password-change gate clears, so the earlier 403 message is
     // not left behind; also refetch when the linked employee changes.
+  }, [employee?.id, user.mustChangePassword]);
+
+  useEffect(() => {
+    if (!employee || user.mustChangePassword) return undefined;
+    let active = true;
+    // The panel is left out if this fails; the rest of the page still works.
+    api(`/employees/${employee.id}`)
+      .then((res) => active && setPayDetails(res.employee))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [employee?.id, user.mustChangePassword]);
 
   async function downloadDocument(doc) {
@@ -337,6 +351,18 @@ export default function Profile() {
             )}
           </div>
         </section>
+
+        {payDetails ? (
+          <section className="panel col-12" aria-labelledby="pay-details-heading">
+            <div className="panel-head">
+              <h2 id="pay-details-heading">Bank and statutory numbers</h2>
+            </div>
+            <div className="panel-body">
+              <PayDetails employee={payDetails} />
+              <p className="field-hint">Your salary goes to this account. If anything is wrong, tell HR.</p>
+            </div>
+          </section>
+        ) : null}
 
         <section className="panel col-12" aria-labelledby="documents-heading">
           <div className="panel-head">

@@ -24,7 +24,7 @@ Complete documentation lives in [`docs/`](./docs/README.md):
 | [docs/email.md](./docs/email.md) | Email through Resend or SMTP: notifications, invitations, password links |
 | [docs/deploy.md](./docs/deploy.md) | Put the portal on a cloud server: HTTPS, automatic start, backups, updates |
 | [docs/accounting-rules.md](./docs/accounting-rules.md) | PF, ESI and professional tax: rules, sources, and what to confirm before filing |
-| [docs/testing.md](./docs/testing.md) | 523-check API suite, UI regression tests, CI, design check, manual QA checklist |
+| [docs/testing.md](./docs/testing.md) | 589-check API suite, UI regression tests, CI, design check, manual QA checklist |
 | [docs/ui-design.md](./docs/ui-design.md) | Product UI conventions, tokens summary, responsive/print/accessibility, design check status |
 | [docs/troubleshooting.md](./docs/troubleshooting.md) | Common problems and fixes |
 
@@ -64,8 +64,8 @@ npm start       # serves API + built client from http://localhost:4000
 | `npm start` | Serves the built client and API from port 4000 (requires `JWT_SECRET`) |
 | `npm run seed` | Seeds demo data into an empty database. If the database has data it refuses; `npm run seed -- --force` backs it up, then replaces everything |
 | `npm run create-admin` | Creates the first admin on an empty database (`--email`, optional `--name`, `--password`, `--force`) |
-| `npm test` | Boots an isolated test server + database and runs 523 API checks (55 statutory, 295 integration, 31 regression, 52 owner decisions, 55 production, 35 email) |
-| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (77 checks, 10 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
+| `npm test` | Boots an isolated test server + database and runs 589 API checks (55 statutory, 296 integration, 31 regression, 52 owner decisions, 55 production, 35 email, 65 settings) |
+| `npm run test:ui` | Runs the browser regression tests in `tests/ui/` (92 checks, 11 files; requires the `agent-browser` CLI — skips cleanly locally, fails in CI when missing) |
 | `npm run backup` | Writes a consistent SQLite backup to `server/data/backups/` using `VACUUM INTO` |
 | `npm run restore -- <file>` | Checks a backup, saves the current database, then replaces it. Stop the portal first |
 
@@ -97,6 +97,8 @@ The login screen has **Use** buttons that fill each demo account. New portal log
 - **Attendance** — monthly register matrix with sticky header/employee column, click-to-edit modal (status, check-in/out, notes), late = check-in after 09:45 and overtime = check-out after 18:30 shown in tooltips and summaries, future days disabled.
 - **Leave** — status tabs with counts, review modal with note (approval marks working days — skipping weekends and holidays — as `Leave`, or `Half Day` for half-day requests), **team leave calendar** (approved + pending + holidays), **apply on behalf of an employee**, half-day support and a `Comp Off` leave type.
 - **Payroll** — month picker, generate draft payslips with **statutory defaults** (basic salary by calendar days, less unpaid leave and absences; allowances 10% (HRA 8%, conveyance 2%); PF 12% of basic up to ₹25,000 a month (₹15,000 before October 2026); ESI 0.75% rounded up when enabled and monthly basic ≤ ₹21,000; professional tax by West Bengal slab), editable **allowances, bonus, arrears, PF, ESI, professional tax, TDS and other deductions** with live net preview, status workflow `Draft → Processed → Paid` (paid rows locked), **bulk mark processed payslips paid**, **lock/unlock the month** (lock blocks generate/edit/delete; unlock is admin-only), delete drafts, CSV export, printable payslips.
+- **Bank and return files** — bank payment sheet, PF return (ECR) and ESI sheet from the processed payslips
+- **Settings** (owners) — company details for payslips, office hours, weekly days off, leave rules, allowance rates
 - **Reports** — Headcount, Attendance (present/WFH/half day/leave/absent, late days, overtime, attendance %, marked days), Leave (yearly approved days per type incl. Comp Off), Payroll (register, totals and **cost by department**), and **Activity** (audit log with entity filter) — each with CSV export.
 - **Portal users** (Admin only) — create/edit accounts, roles, employee link, activate/deactivate, password reset (forces change at next sign-in), temporary-password badge. Admins cannot deactivate or demote themselves.
 - **Profile** — account details, **profile photo upload/remove**, password change.
@@ -105,7 +107,7 @@ The login screen has **Use** buttons that fill each demo account. New portal log
 
 - **Dashboard** — today's check-in/out panel with **live "working today" timer** and late indicator, leave balances, **personal onboarding checklist** (ticks only the tasks assigned to the Employee), monthly attendance summary, latest payslip, recent leave requests.
 - **My attendance** — check in / check out once per day (blocked on approved leave), month navigation, daily records with **Late / OT flags**, monthly late-day count and total overtime.
-- **Leave** — balances (Casual 12, Sick 10, Earned 15, Comp Off and Unpaid uncapped), apply for leave with **working-day count that excludes weekends and company holidays**, half-day option (0.5 day on a single working date), cancel pending requests, view review notes. HR can cancel approved leave before it starts; leave across New Year is charged to each year.
+- **Leave** — balances (Casual 12, Sick 10, Earned 15, Comp Off earned by working on days off, Unpaid uncapped), apply for leave with **working-day count that excludes weekends and company holidays**, half-day option (0.5 day on a single working date), cancel pending requests, view review notes. HR can cancel approved leave before it starts; leave across New Year is charged to each year.
 - **Payslips** — monthly slips with full earnings/deduction breakdown and **Print payslip**.
 - **Profile** — account info, photo, password change.
 
@@ -141,9 +143,9 @@ The login screen has **Use** buttons that fill each demo account. New portal log
 ## Business rules
 
 - **Working days:** Monday–Friday, excluding dates on the **Holidays** calendar. Leave day counts, overlap calculations, half-day validation and approved-leave attendance marking all use this rule.
-- **Leave entitlements per calendar year:** Casual 12, Sick 10, Earned 15; Comp Off and Unpaid uncapped. Balances are computed per year of the request's start date (approved = used, pending = held against availability). Applying checks overlaps with pending/approved requests and available balance. **Input limits:** requests cannot span more than 366 calendar days, and dates must be within 2 years of the current year (both rejected with 400 before day counting).
-- **Half-day leave:** single working date, 0.5 day; approving marks `Half Day` on that date. Comp Off works like an uncapped leave type.
-- **Attendance:** `Present`, `WFH`, `Half Day`, `Leave`, `Absent`. Check-in/out once per day; blocked if an approved leave covers today. Late = check-in after **09:45**; overtime = minutes after **18:30** (constants `LATE_AFTER` / `OVERTIME_AFTER` in `server/util.mjs`).
+- **Leave entitlements per calendar year:** Casual 12, Sick 10, Earned 15 by default, plus unused earned leave carried forward (30 days at most). Comp Off is earned by working on a day off; Unpaid is uncapped. Owners change these, office hours, days off and allowance rates on the **Settings** page. Balances are computed per year of the request's start date (approved = used, pending = held against availability). Applying checks overlaps with pending/approved requests and available balance. **Input limits:** requests cannot span more than 366 calendar days, and dates must be within 2 years of the current year (both rejected with 400 before day counting).
+- **Half-day leave:** single working date, 0.5 day; approving marks `Half Day` on that date. Comp Off needs days earned on days off.
+- **Attendance:** `Present`, `WFH`, `Half Day`, `Leave`, `Absent`. Check-in/out once per day; blocked if an approved leave covers today. Late = check-in after **09:45**; overtime = minutes after **18:30** (both changeable in Settings).
 - **Payroll generation:** creates a `Draft` row for everyone employed in the month who has no payslip for it. Existing rows are never overwritten. Net pay = basic + allowances + bonus + arrears − (PF + ESI + professional tax + TDS + other deductions). PF is 12% of basic up to ₹25,000 a month (₹15,000 before October 2026); ESI is 0.75% of earned basic, rounded up, when enabled and the full monthly basic is ≤ ₹21,000; professional tax follows the West Bengal slab; TDS/other/arrears start at zero. Statutory flags are per employee (default PF on, ESI off, professional tax on; contract staff seeded with PF off).
 - **Payroll lock:** locking a month blocks generate, payslip edits/deletes and status changes. Unlock is admin-only. Status cannot move backwards; paid payslips are locked.
 - **Onboarding:** each new employee (form, import or seed) gets a 10-task checklist with due dates relative to joining. Ticking all tasks marks it Completed and notifies managers. Employee logins can only tick tasks whose assignee is `Employee`.

@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { db } from '../db.mjs';
 import { authRequired, requireRole, isSoleActiveOwner } from '../auth.mjs';
+import { bankFile, esiFile, payrollFiles, pfFile } from '../payroll-files.mjs';
 import { isPayslipStale, payrollForMonth } from '../payroll-utils.mjs';
+import { company, payRates } from '../settings.mjs';
 import {
   PF_MINIMUM_ADMIN_CHARGE,
   defaultAllowances,
@@ -29,6 +31,8 @@ const router = Router();
 router.use(authRequired);
 
 const EMPLOYER_FIELDS = ['employer_eps', 'employer_epf', 'employer_edli', 'employer_admin', 'employer_esi'];
+// The account someone is paid to, as its last four digits.
+const PAID_TO = "(SELECT substr(bank_account, -4) FROM employees WHERE id = payroll.employee_id)";
 const STATUS_RANK = { Draft: 0, Processed: 1, Paid: 2 };
 
 function getLock(month) {
@@ -67,10 +71,17 @@ function canChangePayslip(req, res, employeeId, action = 'edit') {
   return true;
 }
 
+/** N8: whether this caller may mark a payslip paid. `row` needs employee_id and portal_role. */
+function mayPay(user, row) {
+  if (user.employeeId != null && row.employee_id === user.employeeId && !isSoleActiveOwner(user)) return false;
+  return user.isOwner || !['admin', 'hr'].includes(row.portal_role);
+}
+
 /** Default amounts for a payslip, from its calculated basic pay. A bonus counts for professional tax only. */
 function defaultAmounts(pay, month, bonus = 0) {
   const { employee, basic_salary: basic, monthly_salary: salary } = pay;
-  const allowances = defaultAllowances(basic);
+  const rates = payRates(month);
+  const allowances = defaultAllowances(basic, rates);
   const wages = statutoryWages(basic);
   const esi = employee.esi_enabled
     ? esiShares({
@@ -85,7 +96,7 @@ function defaultAmounts(pay, month, bonus = 0) {
     : { eps: 0, epf: 0, edli: 0, admin: 0 };
   return {
     allowances,
-    ...splitAllowances(allowances),
+    ...splitAllowances(allowances, rates),
     pf: employee.pf_enabled ? providentFund(wages, month) : 0,
     esi: esi.employee,
     pt: employee.pt_enabled ? professionalTax(basic + allowances + bonus, month) : 0,
@@ -134,6 +145,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
   const rows = db
     .prepare(
       `SELECT p.*, e.first_name, e.last_name, e.employee_code, e.designation, e.photo IS NOT NULL AS has_photo,
+              e.pan, e.uan, e.esi_number,
               d.name AS department_name, d.code AS department_code,
               (SELECT u.role FROM users u WHERE u.employee_id = p.employee_id LIMIT 1) AS portal_role
        FROM payroll p JOIN employees e ON e.id = p.employee_id
@@ -191,6 +203,7 @@ router.get('/', requireRole('admin', 'hr'), (req, res) => {
 
   res.json({
     month,
+    company: company(),
     rows,
     totals,
     deposits: depositsFor(rows, totals),
@@ -230,7 +243,39 @@ router.get('/mine', (req, res) => {
   const items = db
     .prepare("SELECT * FROM payroll WHERE employee_id = ? AND status != 'Draft' ORDER BY month DESC")
     .all(req.user.employeeId);
-  res.json({ items });
+  const person = db
+    .prepare('SELECT pan, uan, esi_number FROM employees WHERE id = ?')
+    .get(req.user.employeeId);
+  res.json({ items, person, company: company() });
+});
+
+// ---------- Files for the bank, EPFO and ESIC ----------
+
+router.get('/files', requireRole('admin', 'hr'), (req, res) => {
+  const month = str(req.query.month);
+  if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
+  const files = payrollFiles(month, (row) => mayPay(req.user, row));
+  for (const kind of Object.keys(FILES)) delete files[kind].rows;
+  res.json(files);
+});
+
+const FILES = { bank: bankFile, pf: pfFile, esi: esiFile };
+const FILE_LABELS = { bank: 'bank payment', pf: 'PF return', esi: 'ESI contribution' };
+
+router.get('/files/:kind', requireRole('admin', 'hr'), (req, res) => {
+  const { kind } = req.params;
+  const month = str(req.query.month);
+  if (!Object.hasOwn(FILES, kind)) return res.status(404).json({ error: 'File not found.' });
+  if (!isMonthStr(month)) return res.status(400).json({ error: 'Choose a valid payroll month (YYYY-MM).' });
+  const summary = payrollFiles(month, (row) => mayPay(req.user, row))[kind];
+  if (summary.blocked) return res.status(409).json({ error: summary.blocked });
+  if (summary.count === 0) return res.status(409).json({ error: 'There is nobody to put in this file.' });
+  const { name, type, text } = FILES[kind](month, summary.rows);
+  logAudit(req, `downloaded ${FILE_LABELS[kind]} file`, 'Payroll', month, `${summary.count} people · total ${summary.total}`);
+  res.setHeader('Content-Type', `${type}; charset=utf-8`);
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(text);
 });
 
 router.post('/generate', requireRole('admin', 'hr'), (req, res) => {
@@ -337,17 +382,7 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
 
   // N8: pay the payslips this caller may pay; skip the rest (own payslip, and HR/administrator
   // payslips unless a company owner) and report how many were skipped.
-  const permitted = processed.filter((row) => {
-    if (
-      req.user.employeeId != null &&
-      row.employee_id === req.user.employeeId &&
-      !isSoleActiveOwner(req.user)
-    ) {
-      return false;
-    }
-    if (!req.user.isOwner && (row.portal_role === 'admin' || row.portal_role === 'hr')) return false;
-    return true;
-  });
+  const permitted = processed.filter((row) => mayPay(req.user, row));
   const skipped = processed.length - permitted.length;
 
   if (permitted.length === 0) {
@@ -362,7 +397,8 @@ router.post('/mark-paid', requireRole('admin', 'hr'), (req, res) => {
 
   const today = todayStr();
   const update = db.prepare(
-    "UPDATE payroll SET status = 'Paid', payment_date = ?, processed_at = COALESCE(processed_at, ?) WHERE id = ?"
+    `UPDATE payroll SET status = 'Paid', payment_date = ?, processed_at = COALESCE(processed_at, ?), paid_to = ${PAID_TO}
+     WHERE id = ?`
   );
   db.exec('BEGIN');
   try {
@@ -446,7 +482,7 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
     }
     values.allowances = total;
   } else if (body.allowances !== undefined) {
-    Object.assign(values, splitAllowances(values.allowances));
+    Object.assign(values, splitAllowances(values.allowances, payRates(row.month)));
   }
 
   let status = row.status;
@@ -474,7 +510,7 @@ router.patch('/:id', requireRole('admin', 'hr'), (req, res) => {
     `UPDATE payroll SET
        allowances = ?, hra = ?, conveyance = ?, bonus = ?, arrears = ?, pf = ?, esi = ?, professional_tax = ?, tds = ?,
        other_deductions = ?, deductions = ?, net_pay = ?, status = ?, notes = ?,
-       processed_at = ?, payment_date = ?,
+       processed_at = ?, payment_date = ?, paid_to = ${status === 'Paid' ? PAID_TO : 'paid_to'},
        ${EMPLOYER_FIELDS.map((field) => `${field} = ?`).join(', ')}
      WHERE id = ?`
   ).run(

@@ -1,5 +1,6 @@
 import { db } from './db.mjs';
-import { dateRange, isWeekend } from './util.mjs';
+import { isWeeklyOff } from './settings.mjs';
+import { dateRange } from './util.mjs';
 
 export function getHolidayMap(start, end) {
   const rows = db
@@ -17,13 +18,13 @@ export function isHoliday(dateStr) {
 }
 
 export function isWorkingDay(dateStr) {
-  return !isWeekend(dateStr) && !isHoliday(dateStr);
+  return !isWeeklyOff(dateStr) && !isHoliday(dateStr);
 }
 
 export function workingDaysInRange(start, end) {
   if (start > end) return [];
   const holidays = getHolidaySet(start, end);
-  return dateRange(start, end).filter((d) => !isWeekend(d) && !holidays.has(d));
+  return dateRange(start, end).filter((d) => !isWeeklyOff(d) && !holidays.has(d));
 }
 
 export function countWorkdaysWithHolidays(start, end) {
